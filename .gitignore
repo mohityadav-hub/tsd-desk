@@ -1,0 +1,17 @@
+*.apk
+*.aab
+*.iml
+.gradle/
+local.properties
+.idea/
+build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.keystore
+*.jks
+*.idsig
+*.log
+decompiled/
+orig-decompiled/
+work/
