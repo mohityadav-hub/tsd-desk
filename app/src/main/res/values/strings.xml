@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TSD Desk</string>
+    <string name="notification_listener_label">TSD Desk Capture</string>
+    <string name="widget_name">TSD Desk Summary</string>
+    <string name="widget_description">Shows today\'s captured messages, pending items, and critical alerts.</string>
+</resources>

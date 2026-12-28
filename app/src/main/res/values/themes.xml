@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.TSDDesk" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#FF07231F</item>
+        <item name="android:navigationBarColor">#FF07231F</item>
+    </style>
+</resources>
