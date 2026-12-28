@@ -113,6 +113,7 @@ import com.mohit.officemsgsorter.rules.DutyShift
 import com.mohit.officemsgsorter.rules.MainBucket
 import com.mohit.officemsgsorter.rules.MessageClassifier
 import com.mohit.officemsgsorter.rules.PhotoMessageAnalyzer
+import com.mohit.officemsgsorter.rules.SubTypes
 import com.mohit.officemsgsorter.rules.WhatsAppChatImporter
 import com.mohit.officemsgsorter.storage.AppPrefs
 import com.mohit.officemsgsorter.storage.BackupAndExportManager
@@ -170,6 +171,7 @@ fun TsdDeskScreen(
     var selectedShift by remember { mutableStateOf(DutyShift.ALL) }
     var selectedDateMillis by remember { mutableStateOf<Long?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
+    var selectedArrDepSubTab by remember { mutableIntStateOf(0) } // 0 = Arr., 1 = Dep.
 
     var pinnedIds by remember { mutableStateOf(AppPrefs.getPinnedIds(context)) }
     var doneIds by remember { mutableStateOf(AppPrefs.getDoneIds(context)) }
@@ -639,20 +641,63 @@ fun TsdDeskScreen(
                                 )
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
+                                    // Connection indicator dot only: green = connected, red = disconnected
                                     Box(
                                         modifier = Modifier
+                                            .size(9.dp)
+                                            .clip(CircleShape)
+                                            .background(if (listenerEnabled) Color(0xFF4ADE80) else Color(0xFFEF4444))
+                                            .clickable {
+                                                if (!listenerEnabled) {
+                                                    runCatching {
+                                                        context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                                                    }
+                                                }
+                                            }
+                                    )
+                                    // Clickable pending filter chip
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (hideDone) ops.cyan.copy(alpha = 0.28f) else Color.Transparent)
+                                            .border(
+                                                width = if (hideDone) 1.dp else 0.dp,
+                                                color = if (hideDone) ops.cyan else Color.Transparent,
+                                                shape = RoundedCornerShape(8.dp)
+                                            )
+                                            .clickable {
+                                                hideDone = !hideDone
+                                                toast(if (hideDone) "Showing pending only ($pendingCount)" else "Showing all messages")
+                                            }
+                                            .padding(horizontal = if (hideDone) 6.dp else 2.dp, vertical = 1.dp)
+                                    ) {
+                                        Text(
+                                            text = if (hideDone) "$pendingCount pending • ON" else "$pendingCount pending",
+                                            color = if (hideDone) ops.cyan else Color(0xFFD0F0E8),
+                                            fontSize = 11.sp,
+                                            fontWeight = if (hideDone) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Calendar Date Picker button (moved to top bar)
+                            Box {
+                                IconButton(onClick = { showDatePicker = true }) {
+                                    Icon(Icons.Rounded.CalendarMonth, contentDescription = "Calendar", tint = Color.White)
+                                }
+                                if (selectedDateMillis != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(top = 10.dp, end = 10.dp)
                                             .size(7.dp)
                                             .clip(CircleShape)
-                                            .background(if (listenerEnabled) Color(0xFF4ADE80) else Color(0xFFFBBF24))
-                                    )
-                                    Text(
-                                        text = if (listenerEnabled) "Monitoring • $pendingCount pending" else "Tap Settings to enable capture",
-                                        color = Color(0xFFD0F0E8),
-                                        fontSize = 11.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                            .background(ops.cyan)
                                     )
                                 }
                             }
@@ -674,7 +719,7 @@ fun TsdDeskScreen(
                                 }
                             }
 
-                            // v123 Notification Bell with unread badge
+                            // Notification Bell with unread badge
                             Box {
                                 IconButton(onClick = {
                                     NotificationCenter.markAllRead(context)
@@ -703,10 +748,6 @@ fun TsdDeskScreen(
                                     }
                                 }
                             }
-
-                            IconButton(onClick = { showSettingsSheet = true }) {
-                                Icon(Icons.Rounded.Settings, contentDescription = "Settings", tint = Color.White)
-                            }
                         }
                     }
                 }
@@ -721,21 +762,6 @@ fun TsdDeskScreen(
                     onSelect = { idx -> selectBucketTab(idx) }
                 )
 
-                // Compact Filter Strip with Calendar Date Picker
-                DeskFilterStrip(
-                    selectedDateMillis = selectedDateMillis,
-                    selectedDateLabel = selectedDateLabel,
-                    todayStartMillis = startOfDay,
-                    onOpenDatePicker = { showDatePicker = true },
-                    onSelectDate = { selectedDateMillis = it },
-                    pinnedOnly = pinnedOnly,
-                    onTogglePinned = { pinnedOnly = !pinnedOnly },
-                    hideDone = hideDone,
-                    onToggleHideDone = { hideDone = !hideDone },
-                    selectedShift = selectedShift,
-                    onShiftChange = { selectedShift = it }
-                )
-
                 // Swipeable HorizontalPager across all 7 main tabs
                 HorizontalPager(
                     state = pagerState,
@@ -743,61 +769,86 @@ fun TsdDeskScreen(
                 ) { page ->
                     val pageBucket = buckets[page]
                     val pageListState = rememberLazyListState()
-                    val pageMessages = remember(
+                    val baseMessages = remember(
                         allMessages, pageBucket, searchQuery, pinnedOnly, hideDone,
                         selectedShift, selectedDateRange, pinnedIds, doneIds, remarks
                     ) { filterMessagesForBucket(pageBucket) }
 
-                    if (pageMessages.isEmpty()) {
-                        EmptyDeskState(
-                            bucketTitle = pageBucket.title,
-                            selectedDateLabel = selectedDateLabel,
-                            hasFilters = hasActiveFilters,
-                            listenerEnabled = listenerEnabled,
-                            onClearFilters = {
-                                searchQuery = ""
-                                pinnedOnly = false
-                                hideDone = false
-                                selectedShift = DutyShift.ALL
-                                selectedDateMillis = null
-                            },
-                            onAddOrAccess = {
-                                if (!listenerEnabled) {
-                                    context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                                } else {
-                                    pasteInitialText = ""
-                                    showPasteDialog = true
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
+                    val isArrDepTab = pageBucket == MainBucket.ARR_DEP
+                    val arrCount = if (isArrDepTab) baseMessages.count { !isDepartureMessage(it) } else 0
+                    val depCount = if (isArrDepTab) baseMessages.count { isDepartureMessage(it) } else 0
+                    val pageMessages = if (isArrDepTab) {
+                        baseMessages.filter {
+                            if (selectedArrDepSubTab == 0) !isDepartureMessage(it)
+                            else isDepartureMessage(it)
+                        }
                     } else {
-                        BucketMessageList(
-                            messages = pageMessages,
-                            listState = pageListState,
-                            pinnedIds = pinnedIds,
-                            doneIds = doneIds,
-                            remarks = remarks,
-                            onTogglePin = { id ->
-                                pinnedIds = AppPrefs.togglePinnedId(context, id)
-                                DeskWidgetProvider.requestUpdate(context)
-                            },
-                            onToggleDone = { id ->
-                                doneIds = AppPrefs.toggleDoneId(context, id)
-                                DeskWidgetProvider.requestUpdate(context)
-                            },
-                            onEditRemark = { msg -> remarkTarget = msg },
-                            onCopy = { text -> copyToClipboard(context, text) },
-                            onShare = { msg -> shareMessage(context, msg) },
-                            onDelete = { msg -> deleteConfirmTarget = msg },
-                            onDial = { phone ->
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")))
-                                }
-                            },
-                            onManage = { msg -> manageTarget = msg },
-                            modifier = Modifier.fillMaxSize()
-                        )
+                        baseMessages
+                    }
+
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        if (isArrDepTab) {
+                            ArrDepSubTabBar(
+                                selectedSubTab = selectedArrDepSubTab,
+                                arrCount = arrCount,
+                                depCount = depCount,
+                                onSelect = { selectedArrDepSubTab = it }
+                            )
+                        }
+
+                        if (pageMessages.isEmpty()) {
+                            EmptyDeskState(
+                                bucketTitle = if (isArrDepTab) {
+                                    if (selectedArrDepSubTab == 0) "Arrival" else "Departure"
+                                } else pageBucket.title,
+                                selectedDateLabel = selectedDateLabel,
+                                hasFilters = hasActiveFilters,
+                                listenerEnabled = listenerEnabled,
+                                onClearFilters = {
+                                    searchQuery = ""
+                                    pinnedOnly = false
+                                    hideDone = false
+                                    selectedShift = DutyShift.ALL
+                                    selectedDateMillis = null
+                                },
+                                onAddOrAccess = {
+                                    if (!listenerEnabled) {
+                                        context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                                    } else {
+                                        pasteInitialText = ""
+                                        showPasteDialog = true
+                                    }
+                                },
+                                modifier = Modifier.weight(1f).fillMaxWidth()
+                            )
+                        } else {
+                            BucketMessageList(
+                                messages = pageMessages,
+                                listState = pageListState,
+                                pinnedIds = pinnedIds,
+                                doneIds = doneIds,
+                                remarks = remarks,
+                                onTogglePin = { id ->
+                                    pinnedIds = AppPrefs.togglePinnedId(context, id)
+                                    DeskWidgetProvider.requestUpdate(context)
+                                },
+                                onToggleDone = { id ->
+                                    doneIds = AppPrefs.toggleDoneId(context, id)
+                                    DeskWidgetProvider.requestUpdate(context)
+                                },
+                                onEditRemark = { msg -> remarkTarget = msg },
+                                onCopy = { text -> copyToClipboard(context, text) },
+                                onShare = { msg -> shareMessage(context, msg) },
+                                onDelete = { msg -> deleteConfirmTarget = msg },
+                                onDial = { phone ->
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")))
+                                    }
+                                },
+                                onManage = { msg -> manageTarget = msg },
+                                modifier = Modifier.weight(1f).fillMaxWidth()
+                            )
+                        }
                     }
                 }
             }
@@ -1228,87 +1279,71 @@ private fun OpsBucketTabBar(
     }
 }
 
+private fun isDepartureMessage(msg: SavedMessageEntity): Boolean {
+    if (msg.subType == SubTypes.DEPARTURE_TURNOUT) return true
+    if (msg.subType == SubTypes.ARRIVAL) return false
+    val lower = msg.rawMessage.lowercase(Locale.ROOT)
+    return lower.contains("dep") ||
+        lower.contains("turnout") ||
+        lower.contains("turn out") ||
+        lower.contains("departure") ||
+        lower.contains("left") ||
+        lower.contains("dispatch")
+}
+
 @Composable
-private fun DeskFilterStrip(
-    selectedDateMillis: Long?,
-    selectedDateLabel: String?,
-    todayStartMillis: Long,
-    onOpenDatePicker: () -> Unit,
-    onSelectDate: (Long?) -> Unit,
-    pinnedOnly: Boolean,
-    onTogglePinned: () -> Unit,
-    hideDone: Boolean,
-    onToggleHideDone: () -> Unit,
-    selectedShift: DutyShift,
-    onShiftChange: (DutyShift) -> Unit
+private fun ArrDepSubTabBar(
+    selectedSubTab: Int,
+    arrCount: Int,
+    depCount: Int,
+    onSelect: (Int) -> Unit
 ) {
-    val isTodaySelected = selectedDateMillis == todayStartMillis
-    LazyRow(
+    val accent = bucketStyle(MainBucket.ARR_DEP).accent
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        contentPadding = PaddingValues(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        item {
-            FilterChip(
-                selected = selectedDateMillis != null,
-                onClick = onOpenDatePicker,
-                leadingIcon = {
-                    Icon(
-                        Icons.Rounded.CalendarMonth,
-                        contentDescription = "Pick Date",
-                        modifier = Modifier.size(16.dp)
-                    )
-                },
-                trailingIcon = if (selectedDateMillis != null) {
-                    {
-                        Icon(
-                            Icons.Rounded.Close,
-                            contentDescription = "Clear Date",
-                            modifier = Modifier
-                                .size(15.dp)
-                                .clickable { onSelectDate(null) }
+        listOf("Arr." to arrCount, "Dep." to depCount).forEachIndexed { idx, (label, count) ->
+            val selected = selectedSubTab == idx
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(if (selected) accent else Color.Transparent)
+                    .clickable { onSelect(idx) }
+                    .padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = label,
+                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                    fontSize = 13.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                )
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(
+                            if (selected) Color(0x38FFFFFF)
+                            else accent.copy(alpha = 0.14f)
                         )
-                    }
-                } else null,
-                label = {
+                        .padding(horizontal = 7.dp, vertical = 1.dp)
+                ) {
                     Text(
-                        text = selectedDateLabel ?: "All Dates",
+                        text = count.toString(),
+                        color = if (selected) Color.White else accent,
                         fontSize = 11.sp,
-                        fontWeight = if (selectedDateMillis != null) FontWeight.Bold else FontWeight.Normal
+                        fontWeight = FontWeight.Bold
                     )
                 }
-            )
-        }
-        item {
-            FilterChip(
-                selected = isTodaySelected,
-                onClick = { onSelectDate(if (isTodaySelected) null else todayStartMillis) },
-                label = { Text("Today", fontSize = 11.sp) }
-            )
-        }
-        item {
-            FilterChip(
-                selected = pinnedOnly,
-                onClick = onTogglePinned,
-                label = { Text("Pinned", fontSize = 11.sp) }
-            )
-        }
-        item {
-            FilterChip(
-                selected = hideDone,
-                onClick = onToggleHideDone,
-                label = { Text("Pending", fontSize = 11.sp) }
-            )
-        }
-        items(DutyShift.entries) { shift ->
-            FilterChip(
-                selected = selectedShift == shift,
-                onClick = { onShiftChange(shift) },
-                label = { Text(shift.label, fontSize = 11.sp) }
-            )
+            }
         }
     }
 }
