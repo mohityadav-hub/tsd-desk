@@ -309,6 +309,69 @@ object AutoMediaScanner {
         MediaScanSummary(imagesScanned, pdfsScanned, inserted, skipped, ocrFailures)
     }
 
+    /**
+     * Strict connected-chat-only PDF lookup: ONLY scans PDFs inside WhatsApp Documents folders
+     * whose exact filename matches one of [expectedFilenames] taken directly from the connected
+     * group's notification text/metadata. Never reads PDFs or photos from any other chat.
+     */
+    suspend fun scanExactPdfsByName(
+        context: Context,
+        expectedFilenames: Set<String>,
+        groupTitle: String,
+        windowStartMillis: Long
+    ): MediaScanSummary = scanMutex.withLock {
+        val wantedLower = expectedFilenames
+            .map { it.trim().lowercase(Locale.ROOT) }
+            .filter { it.endsWith(".pdf") && it.length >= 5 }
+            .toSet()
+        if (wantedLower.isEmpty()) return@withLock MediaScanSummary(0, 0, 0, 0, 0)
+
+        val cutoffMillis = windowStartMillis - 60_000L
+        val cutoffSeconds = cutoffMillis / 1000L
+        val candidates = mutableListOf<MediaCandidate>()
+
+        if (hasPdfScanAccess(context)) {
+            candidates.addAll(
+                collectDirectWhatsAppFiles(cutoffMillis, isPdf = true, limit = 50)
+                    .filter { it.displayName?.lowercase(Locale.ROOT) in wantedLower }
+            )
+        }
+        candidates.addAll(
+            collectMediaStorePdfs(context, cutoffSeconds, limit = 50)
+                .filter { it.displayName?.lowercase(Locale.ROOT) in wantedLower }
+        )
+
+        var pdfsScanned = 0
+        var inserted = 0
+        var skipped = 0
+        var ocrFailures = 0
+
+        for (c in candidates.distinctBy { it.docKey }) {
+            if (AppPrefs.isDocKeyScanned(context, c.docKey)) continue
+            pdfsScanned++
+            val summary = AutoDocumentIngestor.ingestPdfUri(
+                context = context,
+                uri = c.uri,
+                groupTitle = groupTitle,
+                sourceTag = c.sourceTag,
+                timestampMillis = c.timestampMillis,
+                hintText = cleanFilenameHint(c.displayName)
+            )
+            if (summary == null) {
+                Log.w(TAG, "Matched PDF unreadable yet, will retry: ${c.uri}")
+                continue
+            }
+            if (summary.ocrFailed) {
+                ocrFailures++
+                continue
+            }
+            AppPrefs.markDocKeyScanned(context, c.docKey)
+            inserted += summary.inserted
+            skipped += summary.skippedDuplicate
+        }
+        MediaScanSummary(0, pdfsScanned, inserted, skipped, ocrFailures)
+    }
+
     private fun collectDirectWhatsAppFiles(
         cutoffMillis: Long,
         isPdf: Boolean,
@@ -578,6 +641,18 @@ object WatchedFolderScanner {
 
 object AutoScanCoordinator {
     private const val DEFAULT_LOOKBACK_MS = 24L * 60L * 60L * 1000L
+
+    suspend fun scanWatchedFolderOnly(
+        context: Context,
+        lookbackMillis: Long = DEFAULT_LOOKBACK_MS
+    ): FolderScanSummary? {
+        val groupTitle = AppPrefs.syncClassifierKeyword(context)
+        val folderUriRaw = AppPrefs.getWatchedFolderUri(context) ?: return null
+        val cutoffMillis = System.currentTimeMillis() - lookbackMillis
+        return runCatching {
+            WatchedFolderScanner.scanFolder(context, Uri.parse(folderUriRaw), groupTitle, cutoffMillis = cutoffMillis)
+        }.getOrNull()
+    }
 
     suspend fun scanAll(context: Context, lookbackMillis: Long = DEFAULT_LOOKBACK_MS): AutoScanSummary {
         val groupTitle = AppPrefs.syncClassifierKeyword(context)

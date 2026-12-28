@@ -380,7 +380,7 @@ fun TsdSidebarContent(
             SidebarActionRow(Icons.Rounded.PhotoCamera, "Scan Photo (OCR)", onScanPhoto, indented = true)
             SidebarActionRow(Icons.Rounded.PictureAsPdf, "Scan PDF Document (OCR)", onScanPdf, indented = true)
             SidebarActionRow(Icons.Rounded.FolderOpen, "Set Watched Docs Folder", onPickWatchedFolder, indented = true)
-            SidebarActionRow(Icons.Rounded.DocumentScanner, "Run Auto-Scan Now", onRunAutoScan, indented = true)
+            SidebarActionRow(Icons.Rounded.DocumentScanner, "Scan Watched Folder / Media", onRunAutoScan, indented = true)
         }
 
         Spacer(Modifier.height(8.dp))
@@ -796,7 +796,7 @@ fun SettingsAndTesterSheet(
                     }
                 }
                 Text(
-                    text = "For automatic WhatsApp photo & PDF reading, keep both Photos and WA Files ON (Android 11+).",
+                    text = "Connected chat-only mode: Photos & PDFs are read ONLY from your connected group notifications (exact PDF filename match uses WA Files). Other chats are never auto-scanned.",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp)

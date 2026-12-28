@@ -61,12 +61,11 @@ class WhatsAppNotificationListener : NotificationListenerService() {
         AppPrefs.syncClassifierKeyword(applicationContext)
         val extras = notification.extras ?: return
 
-        val title = extras.getCharSequence(NotificationCompat.EXTRA_TITLE)?.toString().orEmpty()
-        val conversationTitle = extras.getCharSequence(NotificationCompat.EXTRA_CONVERSATION_TITLE)?.toString().orEmpty()
-        val subText = extras.getCharSequence(NotificationCompat.EXTRA_SUB_TEXT)?.toString().orEmpty()
-        val groupTitle = listOf(conversationTitle, title, subText).firstOrNull {
-            MessageClassifier.matchesTargetGroup(it)
-        } ?: title
+        val title = extras.getCharSequence(NotificationCompat.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+        val conversationTitle = extras.getCharSequence(NotificationCompat.EXTRA_CONVERSATION_TITLE)?.toString()?.trim().orEmpty()
+        // Strictly use the conversation/group title when present so a sender name inside an
+        // unconnected group (e.g. "TSD Ravi" inside "Family Group") never falsely matches.
+        val groupTitle = if (conversationTitle.isNotEmpty()) conversationTitle else title
 
         if (!MessageClassifier.matchesTargetGroup(groupTitle)) return
 
@@ -89,15 +88,24 @@ class WhatsAppNotificationListener : NotificationListenerService() {
         scope.launch {
             val dao = AppDatabase.get(applicationContext).messageDao()
             var anyInserted = false
-            var sawMediaHint = false
-            var needsDelayedRetry = false
+            var sawPhotoHint = false
+            var sawDocHint = false
+            var needsPdfRetry = false
             var captionHint: String? = null
+            val expectedPdfNames = linkedSetOf<String>()
+
+            for (cand in pdfCandidates) {
+                extractPdfFilenames(cand.hintText).forEach { expectedPdfNames.add(it) }
+                extractPdfFilenames(cand.uri.lastPathSegment).forEach { expectedPdfNames.add(it) }
+            }
 
             for ((text, ts) in messageEntries) {
+                extractPdfFilenames(text).forEach { expectedPdfNames.add(it) }
                 val isPhotoPlaceholder = looksLikePhotoPlaceholder(text)
                 val isDocPlaceholder = looksLikeDocumentPlaceholder(text)
                 if (isPhotoPlaceholder || isDocPlaceholder) {
-                    sawMediaHint = true
+                    if (isPhotoPlaceholder) sawPhotoHint = true
+                    if (isDocPlaceholder) sawDocHint = true
                     val cleaned = cleanPlaceholderHint(text)
                     if (!cleaned.isNullOrBlank()) captionHint = cleaned
                     continue
@@ -123,7 +131,7 @@ class WhatsAppNotificationListener : NotificationListenerService() {
                 }
             }
 
-            // 1. Direct Image URIs inside EXTRA_MESSAGES (modern Android WhatsApp!)
+            // 1. Direct Image URIs inside EXTRA_MESSAGES (100% isolated to this connected chat!)
             for (cand in photoUris) {
                 val summary = AutoDocumentIngestor.ingestImageUri(
                     context = applicationContext,
@@ -133,14 +141,12 @@ class WhatsAppNotificationListener : NotificationListenerService() {
                     timestampMillis = cand.timestampMillis,
                     hintText = cand.hintText ?: captionHint
                 )
-                if (summary == null || summary.ocrFailed) {
-                    needsDelayedRetry = true
-                } else if (summary.inserted > 0) {
+                if (summary != null && summary.inserted > 0) {
                     anyInserted = true
                 }
             }
 
-            // 2. Direct Bitmaps (EXTRA_PICTURE or large preview fallback when photo hint present)
+            // 2. Direct Bitmaps (EXTRA_PICTURE; largeIcon preview ONLY for photo notifications, never PDFs)
             if (photoBitmaps.isNotEmpty()) {
                 for ((bitmap, ts) in photoBitmaps) {
                     val summary = AutoDocumentIngestor.ingestBitmap(
@@ -151,10 +157,9 @@ class WhatsAppNotificationListener : NotificationListenerService() {
                         timestampMillis = ts,
                         hintText = captionHint
                     )
-                    if (summary.ocrFailed) needsDelayedRetry = true
                     if (summary.inserted > 0) anyInserted = true
                 }
-            } else if (photoUris.isEmpty() && sawMediaHint) {
+            } else if (photoUris.isEmpty() && sawPhotoHint && !sawDocHint) {
                 val largeIcon = extractLargeIconBitmap(extras)
                 if (largeIcon != null && largeIcon.width >= 220 && largeIcon.height >= 220) {
                     val summary = AutoDocumentIngestor.ingestBitmap(
@@ -169,7 +174,7 @@ class WhatsAppNotificationListener : NotificationListenerService() {
                 }
             }
 
-            // 3. Direct PDF URIs inside EXTRA_MESSAGES
+            // 3. Direct PDF URIs inside EXTRA_MESSAGES (100% isolated to this connected chat!)
             for (cand in pdfCandidates) {
                 val summary = AutoDocumentIngestor.ingestPdfUri(
                     context = applicationContext,
@@ -180,7 +185,7 @@ class WhatsAppNotificationListener : NotificationListenerService() {
                     hintText = cand.hintText ?: captionHint
                 )
                 if (summary == null || summary.ocrFailed) {
-                    needsDelayedRetry = true
+                    needsPdfRetry = true
                 } else if (summary.inserted > 0) {
                     anyInserted = true
                 }
@@ -190,30 +195,52 @@ class WhatsAppNotificationListener : NotificationListenerService() {
                 DeskWidgetProvider.requestUpdate(applicationContext)
             }
 
-            // 4. WhatsApp often finishes downloading photo/PDF to disk a few seconds AFTER the notification fires!
-            // ONLY scan files created from 15s BEFORE this connected-group notification (never old 24h files or screenshots!).
-            val shouldScanDisk = (sawMediaHint && !anyInserted) || needsDelayedRetry
-            if (shouldScanDisk) {
-                runDelayedMediaRetries(sbn.postTime)
+            // 4. NEVER sweep shared WhatsApp Images/Documents folders automatically!
+            // ONLY retry exact PDF filename lookup when the connected chat's own notification
+            // explicitly named a .pdf file that wasn't readable directly from the notification URI.
+            if (expectedPdfNames.isNotEmpty() && ((sawDocHint && !anyInserted) || needsPdfRetry)) {
+                runExactPdfRetry(expectedPdfNames, groupTitle, sbn.postTime)
             }
         }
     }
 
-    private suspend fun runDelayedMediaRetries(notificationPostTime: Long) {
+    private suspend fun runExactPdfRetry(
+        expectedPdfNames: Set<String>,
+        groupTitle: String,
+        notificationPostTime: Long
+    ) {
         val anchorTime = if (notificationPostTime > 0L) notificationPostTime else System.currentTimeMillis()
-        val windowStart = anchorTime - 15_000L
         val delaysMs = listOf(0L, 4_000L, 12_000L, 25_000L)
         for (wait in delaysMs) {
             if (wait > 0L) delay(wait)
-            val lookback = (System.currentTimeMillis() - windowStart).coerceIn(20_000L, 120_000L)
-            val scan = runCatching { AutoScanCoordinator.scanAll(applicationContext, lookbackMillis = lookback) }
-                .onFailure { Log.w("TSDDesk", "Delayed media scan failed: ${it.message}") }
+            val scan = runCatching {
+                AutoMediaScanner.scanExactPdfsByName(
+                    context = applicationContext,
+                    expectedFilenames = expectedPdfNames,
+                    groupTitle = groupTitle,
+                    windowStartMillis = anchorTime
+                )
+            }
+                .onFailure { Log.w("TSDDesk", "Exact PDF retry failed: ${it.message}") }
                 .getOrNull() ?: continue
-            if (scan.totalInserted > 0) {
+            if (scan.inserted > 0) {
                 DeskWidgetProvider.requestUpdate(applicationContext)
                 break
             }
         }
+    }
+
+    private fun extractPdfFilenames(text: String?): Set<String> {
+        if (text.isNullOrBlank()) return emptySet()
+        val regex = Regex("([^\\r\\n/\\\\:*?\"<>|]+?\\.pdf)\\b", RegexOption.IGNORE_CASE)
+        return regex.findAll(text)
+            .map { match ->
+                match.groupValues[1]
+                    .replace("📄", "")
+                    .trim()
+            }
+            .filter { it.length >= 5 }
+            .toSet()
     }
 
     private fun extractMessageEntries(extras: Bundle, fallbackTime: Long): List<Pair<String, Long>> {

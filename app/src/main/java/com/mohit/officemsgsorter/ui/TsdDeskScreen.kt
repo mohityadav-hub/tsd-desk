@@ -185,6 +185,7 @@ fun TsdDeskScreen(
     var showBellSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showKeywordLab by remember { mutableStateOf(false) }
+    var showAutoScanDialog by remember { mutableStateOf(false) }
     var keywordLabInitialText by remember { mutableStateOf("") }
     var showPasteDialog by remember { mutableStateOf(false) }
     var pasteInitialText by remember { mutableStateOf("") }
@@ -499,20 +500,8 @@ fun TsdDeskScreen(
                         pickFolderLauncher.launch(null)
                     },
                     onRunAutoScan = {
-                        scope.launch {
-                            drawerState.close()
-                            toast("Scanning WhatsApp photos & PDFs...")
-                            val sum = AutoScanCoordinator.scanAll(context)
-                            val msg = when {
-                                sum.totalOcrFailures > 0 ->
-                                    "Scanned ${sum.totalScanned} • ${sum.totalInserted} saved • ${sum.totalOcrFailures} OCR pending (check internet/Play Services)"
-                                !AutoMediaScanner.hasImagePermission(context) && !AutoMediaScanner.hasPdfScanAccess(context) ->
-                                    "Enable Photos & WA Files in Settings to scan WhatsApp media"
-                                else ->
-                                    "Scanned ${sum.totalScanned} files • ${sum.totalInserted} new saved"
-                            }
-                            toast(msg)
-                        }
+                        scope.launch { drawerState.close() }
+                        showAutoScanDialog = true
                     },
                     onShareCsv = {
                         scope.launch { drawerState.close() }
@@ -925,6 +914,76 @@ fun TsdDeskScreen(
                 }
             },
             onDismiss = { showKeywordLab = false }
+        )
+    }
+
+    if (showAutoScanDialog) {
+        AlertDialog(
+            onDismissRequest = { showAutoScanDialog = false },
+            title = { Text("Connected Chat-Only Scan") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Android WhatsApp stores photos & PDFs from ALL chats in one shared folder (there is no separate folder per group).",
+                        fontSize = 13.sp
+                    )
+                    Text(
+                        text = "Live capture already reads ONLY your connected group notifications (and exact PDF filenames from those notifications). Other WhatsApp chats are never auto-scanned.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (!watchedFolderUri.isNullOrBlank()) {
+                        Button(
+                            onClick = {
+                                showAutoScanDialog = false
+                                scope.launch {
+                                    toast("Scanning Watched Folder only...")
+                                    val sum = AutoScanCoordinator.scanWatchedFolderOnly(context)
+                                    toast(
+                                        if (sum == null) "Could not read Watched Folder"
+                                        else "Watched Folder: ${sum.filesScanned} scanned • ${sum.inserted} saved"
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Scan Watched Folder Only")
+                        }
+                    } else {
+                        Text(
+                            text = "Tip: To scan any missed photo/PDF from your connected group, tap Share → TSD Desk inside WhatsApp.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showAutoScanDialog = false
+                            scope.launch {
+                                toast("Scanning shared WA folder (24h, all chats)...")
+                                val sum = AutoScanCoordinator.scanAll(context)
+                                val msg = when {
+                                    sum.totalOcrFailures > 0 ->
+                                        "Scanned ${sum.totalScanned} • ${sum.totalInserted} saved • ${sum.totalOcrFailures} OCR pending"
+                                    !AutoMediaScanner.hasImagePermission(context) && !AutoMediaScanner.hasPdfScanAccess(context) ->
+                                        "Enable Photos & WA Files in Settings first"
+                                    else ->
+                                        "Scanned ${sum.totalScanned} files • ${sum.totalInserted} new saved"
+                                }
+                                toast(msg)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Scan Shared WA Folder (All Chats, 24h)", fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAutoScanDialog = false }) {
+                    Text("Close")
+                }
+            }
         )
     }
 
