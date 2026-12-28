@@ -1,5 +1,5 @@
 # TSD Desk Builds
 
-- **Latest:** `TSD-Desk-v1.2.8.apk` — App renamed everywhere to **TSD Desk** (new Vande Bharat + TSD adaptive icon, multi-chat target groups, direct card Delete button, HorizontalPager swipe tabs, top bar Search, Calendar date filter)
-- **Previous:** `TSD-Desk-Pro-v1.2.7.apk`, `TSD-Desk-Pro-v1.2.6.apk`, `TSD-Desk-Pro-v1.2.5.apk`, `TSD-Desk-Pro-v1.2.4.apk`
-- **Package:** `com.mohit.officemsgsorter` (`versionCode 128`, `versionName 1.2.8`)
+- **Latest:** `TSD-Desk-v1.2.9.apk` — Added live `A+` / `%` / `-A` font size switcher (80%–140%, persisted) in the sidebar header
+- **Previous:** `TSD-Desk-v1.2.8.apk`, `TSD-Desk-Pro-v1.2.7.apk`, `TSD-Desk-Pro-v1.2.6.apk`, `TSD-Desk-Pro-v1.2.5.apk`, `TSD-Desk-Pro-v1.2.4.apk`
+- **Package:** `com.mohit.officemsgsorter` (`versionCode 129`, `versionName 1.2.9`)
