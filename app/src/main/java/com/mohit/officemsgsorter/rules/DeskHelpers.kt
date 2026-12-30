@@ -2,6 +2,7 @@ package com.mohit.officemsgsorter.rules
 
 import com.mohit.officemsgsorter.storage.AppPrefs
 import com.mohit.officemsgsorter.storage.SavedMessageEntity
+import com.mohit.officemsgsorter.storage.computeContentHash
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -28,6 +29,11 @@ object DeskHelpers {
         return tokens.ifEmpty { listOf(fallback) }
     }
 
+    /**
+     * Shift assignment uses the same [timeZone] and hour boundaries (08-15 / 16-23 / 00-07)
+     * as [shiftLabelForTimestamp] and the Shift column of [buildCsvExport].
+     * Callers that compare filter labels with exported CSV rows should pass the same zone.
+     */
     fun matchesShift(
         timestampMillis: Long,
         shift: DutyShift,
@@ -122,6 +128,10 @@ object DeskHelpers {
             .toList()
     }
 
+    /**
+     * Builds CSV using [timeZone] consistently for both the DateTime column and the
+     * human-readable Shift label (matching [matchesShift] / [shiftLabelForTimestamp]).
+     */
     fun buildCsvExport(
         messages: List<SavedMessageEntity>,
         pinnedIds: Set<Long>,
@@ -158,9 +168,12 @@ object DeskHelpers {
     }
 
     private fun escapeCsv(value: String): String {
-        val needsQuote = value.any { it == ',' || it == '"' || it == '\n' || it == '\r' }
-        if (!needsQuote) return value
-        return "\"${value.replace("\"", "\"\"")}\""
+        // Neutralize spreadsheet formula injection (e.g. =HYPERLINK, +cmd, -1+1, @SUM)
+        // before CSV quoting by prefixing a single apostrophe.
+        val safe = if (value.isNotEmpty() && value.first() in "=+-@\t\r") "'$value" else value
+        val needsQuote = safe.any { it == ',' || it == '"' || it == '\n' || it == '\r' }
+        if (!needsQuote) return safe
+        return "\"${safe.replace("\"", "\"\"")}\""
     }
 
     fun buildJsonBackup(bundle: BackupBundle): String {
@@ -168,6 +181,8 @@ object DeskHelpers {
         root.put("version", bundle.version)
         root.put("exportedAt", bundle.exportedAt)
         root.put("groupKeywordsRaw", bundle.groupKeywordsRaw)
+        // Always written for new backups; legacy backups lacked this field.
+        root.put("ignoredKeywordsRaw", bundle.ignoredKeywordsRaw ?: "")
 
         val rulesArr = JSONArray()
         for (rule in bundle.customRules) {
@@ -178,6 +193,31 @@ object DeskHelpers {
             )
         }
         root.put("customRules", rulesArr)
+
+        bundle.learnedRules?.let { learned ->
+            val learnedArr = JSONArray()
+            for (r in learned) {
+                learnedArr.put(
+                    JSONObject()
+                        .put("keyword", r.keyword)
+                        .put("bucket", r.bucket.name)
+                        .put("hits", r.hits)
+                        .put("createdAt", r.createdAt)
+                )
+            }
+            root.put("learnedRules", learnedArr)
+        }
+
+        bundle.tabKeywordEdits?.let { edits ->
+            val editsObj = JSONObject()
+            val remObj = JSONObject()
+            edits.removed.filter { it.value.isNotEmpty() }.forEach { (k, v) -> remObj.put(k, JSONArray(v.distinct())) }
+            val addObj = JSONObject()
+            edits.added.filter { it.value.isNotEmpty() }.forEach { (k, v) -> addObj.put(k, JSONArray(v.distinct())) }
+            editsObj.put("removed", remObj)
+            editsObj.put("added", addObj)
+            root.put("tabKeywordEdits", editsObj)
+        }
 
         val recordsArr = JSONArray()
         for (rec in bundle.records) {
@@ -205,9 +245,19 @@ object DeskHelpers {
     fun parseJsonBackup(jsonText: String): BackupBundle? {
         return runCatching {
             val root = JSONObject(jsonText)
+            // Require explicit backup structure so an arbitrary JSON like {} never wipes rules.
+            if (!root.has("records") && !root.has("version")) return@runCatching null
+            val recordsArrCheck = root.optJSONArray("records")
+            if (root.has("records") && recordsArrCheck == null) return@runCatching null
+
             val version = root.optInt("version", 1)
             val exportedAt = root.optLong("exportedAt", System.currentTimeMillis())
             val groupKeywordsRaw = root.optString("groupKeywordsRaw", "")
+            val ignoredKeywordsRaw = if (root.has("ignoredKeywordsRaw") && !root.isNull("ignoredKeywordsRaw")) {
+                root.optString("ignoredKeywordsRaw", "")
+            } else {
+                null
+            }
 
             val customRules = mutableListOf<CustomKeywordRule>()
             val rulesArr = root.optJSONArray("customRules")
@@ -217,29 +267,68 @@ object DeskHelpers {
                     val kw = obj.optString("keyword").trim()
                     val bucketName = obj.optString("bucket").trim()
                     val bucket = MainBucket.entries.firstOrNull { it.name == bucketName }
-                    if (kw.isNotEmpty() && bucket != null) {
+                    if (kw.length >= 2 && bucket != null) {
                         customRules.add(CustomKeywordRule(kw, bucket))
                     }
                 }
             }
+
+            val learnedRules: List<LearnedRule>? = if (root.has("learnedRules") && !root.isNull("learnedRules")) {
+                val arr = root.optJSONArray("learnedRules")
+                if (arr != null) {
+                    (0 until arr.length()).mapNotNull { i ->
+                        val obj = arr.optJSONObject(i) ?: return@mapNotNull null
+                        val kw = obj.optString("keyword").trim()
+                        val bucket = MainBucket.entries.firstOrNull { it.name == obj.optString("bucket") }
+                        if (kw.length >= 2 && bucket != null && !MessageClassifier.isWeakLearnedKeyword(kw)) {
+                            LearnedRule(kw, bucket, obj.optInt("hits", 0), obj.optLong("createdAt", 0L))
+                        } else null
+                    }
+                } else null
+            } else null
+
+            val tabKeywordEdits: TabKeywordEdits? = if (root.has("tabKeywordEdits") && !root.isNull("tabKeywordEdits")) {
+                val editsObj = root.optJSONObject("tabKeywordEdits")
+                if (editsObj != null) {
+                    fun readMap(key: String): Map<String, List<String>> {
+                        val sub = editsObj.optJSONObject(key) ?: return emptyMap()
+                        return sub.keys().asSequence().associate { b ->
+                            val a = sub.optJSONArray(b)
+                            b to (0 until (a?.length() ?: 0)).mapNotNull { a?.optString(it)?.trim() }
+                                .filter { it.isNotEmpty() }.distinct()
+                        }
+                    }
+                    TabKeywordEdits(removed = readMap("removed"), added = readMap("added"))
+                } else null
+            } else null
 
             val records = mutableListOf<BackupRecord>()
             val recordsArr = root.optJSONArray("records")
             if (recordsArr != null) {
                 for (i in 0 until recordsArr.length()) {
                     val obj = recordsArr.optJSONObject(i) ?: continue
+                    val rawBucket = obj.optString("bucket", MainBucket.MSG_NO_FROM_TO.name)
+                    val matchedBucket = MainBucket.entries.firstOrNull { it.name == rawBucket }
+                    val bucket = matchedBucket?.name ?: MainBucket.MSG_NO_FROM_TO.name
+                    val rawMessage = obj.optString("rawMessage", "")
+                    val ts = obj.optLong("timestamp", -1L)
+                    if (ts <= 0L) continue
+                    val rawHash = obj.optString("contentHash", "").trim()
+                    val effectiveHash = if (rawHash.isBlank() || matchedBucket == null) {
+                        computeContentHash(bucket, rawMessage)
+                    } else rawHash
                     records.add(
                         BackupRecord(
-                            bucket = obj.optString("bucket", MainBucket.MSG_NO_FROM_TO.name),
+                            bucket = bucket,
                             subType = obj.optString("subType", SubTypes.MSG_GENERAL),
                             primaryId = obj.optString("primaryId", ""),
                             routeOrLocation = obj.optString("routeOrLocation", ""),
                             metricOrTime = obj.optString("metricOrTime", ""),
                             extraTag = obj.optString("extraTag", ""),
                             groupName = obj.optString("groupName", ""),
-                            rawMessage = obj.optString("rawMessage", ""),
-                            contentHash = obj.optString("contentHash", ""),
-                            timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
+                            rawMessage = rawMessage,
+                            contentHash = effectiveHash,
+                            timestamp = ts,
                             isPinned = obj.optBoolean("isPinned", false),
                             isDone = obj.optBoolean("isDone", false),
                             remark = obj.optString("remark", "")
@@ -253,7 +342,10 @@ object DeskHelpers {
                 exportedAt = exportedAt,
                 groupKeywordsRaw = groupKeywordsRaw,
                 customRules = customRules,
-                records = records
+                records = records,
+                ignoredKeywordsRaw = ignoredKeywordsRaw,
+                learnedRules = learnedRules,
+                tabKeywordEdits = tabKeywordEdits
             )
         }.getOrNull()
     }

@@ -19,8 +19,13 @@ import com.mohit.officemsgsorter.storage.AppPrefs
 import com.mohit.officemsgsorter.storage.toSavedEntity
 import com.mohit.officemsgsorter.storage.upsertSmart
 import com.mohit.officemsgsorter.widget.DeskWidgetProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 
@@ -67,7 +72,7 @@ object AutoDocumentIngestor {
         previewBitmap: Bitmap? = null,
         hintText: String? = null,
         ocrFailed: Boolean = false
-    ): AutoIngestSummary {
+    ): AutoIngestSummary = withContext(Dispatchers.IO) {
         val cleanOcr = ocrText.trim()
         val cleanHint = hintText?.trim().orEmpty()
             .replace('_', ' ')
@@ -82,11 +87,14 @@ object AutoDocumentIngestor {
         }.trim()
 
         if (combined.length < 6) {
-            return AutoIngestSummary(sourceTag, combined.length, 0, 0, 0, ocrFailed = ocrFailed)
+            return@withContext AutoIngestSummary(sourceTag, combined.length, 0, 0, 0, ocrFailed = ocrFailed)
         }
 
         AppPrefs.syncClassifierKeyword(context)
         val results = MessageClassifier.classifyAll(groupTitle, combined)
+        if (results.isEmpty()) {
+            AppPrefs.recordSkippedMessage(context, combined, timestampMillis)
+        }
         val dao = AppDatabase.get(context).messageDao()
         var inserted = 0
         var skipped = 0
@@ -105,7 +113,9 @@ object AutoDocumentIngestor {
             }
         }
         if (inserted > 0) DeskWidgetProvider.requestUpdate(context)
-        return AutoIngestSummary(sourceTag, combined.length, results.size, inserted, skipped, ocrFailed = ocrFailed && cleanOcr.isEmpty())
+        // Propagate the true OCR failure regardless of a filename hint: a hint must not
+        // mask an OCR error and permanently mark the document as scanned.
+        AutoIngestSummary(sourceTag, combined.length, results.size, inserted, skipped, ocrFailed = ocrFailed)
     }
 
     suspend fun ingestBitmap(
@@ -115,9 +125,9 @@ object AutoDocumentIngestor {
         sourceTag: String = "PHOTO",
         timestampMillis: Long = System.currentTimeMillis(),
         hintText: String? = null
-    ): AutoIngestSummary {
+    ): AutoIngestSummary = withContext(Dispatchers.IO) {
         val ocr = PhotoMessageAnalyzer.recognizeBitmap(bitmap)
-        return ingestOcrText(
+        ingestOcrText(
             context = context,
             ocrText = ocr.text,
             groupTitle = groupTitle,
@@ -136,9 +146,9 @@ object AutoDocumentIngestor {
         sourceTag: String = "PHOTO",
         timestampMillis: Long = System.currentTimeMillis(),
         hintText: String? = null
-    ): AutoIngestSummary? {
-        val bitmap = PhotoMessageAnalyzer.decodeScaledBitmap(context, uri, 2000) ?: return null
-        return try {
+    ): AutoIngestSummary? = withContext(Dispatchers.IO) {
+        val bitmap = PhotoMessageAnalyzer.decodeScaledBitmap(context, uri, 2000) ?: return@withContext null
+        try {
             ingestBitmap(context, bitmap, groupTitle, sourceTag, timestampMillis, hintText)
         } finally {
             bitmap.recycle()
@@ -152,9 +162,9 @@ object AutoDocumentIngestor {
         sourceTag: String = "PDF",
         timestampMillis: Long = System.currentTimeMillis(),
         hintText: String? = null
-    ): AutoIngestSummary? {
-        val output = PdfDocumentAnalyzer.extractTextFromPdfUri(context, uri) ?: return null
-        return ingestOcrText(
+    ): AutoIngestSummary? = withContext(Dispatchers.IO) {
+        val output = PdfDocumentAnalyzer.extractTextFromPdfUri(context, uri) ?: return@withContext null
+        ingestOcrText(
             context = context,
             ocrText = output.text,
             groupTitle = groupTitle,
@@ -175,14 +185,53 @@ object AutoMediaScanner {
     private const val MIN_IMAGE_BYTES = 5000L
     private const val MIN_PDF_BYTES = 500L
     private val scanMutex = Mutex()
+    private val inFlightLock = Any()
+    private val inFlightDocKeys = mutableSetOf<String>()
+    private val docRetryCounts = mutableMapOf<String, Int>()
+    private const val MAX_OCR_RETRIES = 3
 
+    internal fun shouldStopRetrying(docKey: String): Boolean = synchronized(inFlightLock) {
+        val next = (docRetryCounts[docKey] ?: 0) + 1
+        docRetryCounts[docKey] = next
+        if (next >= MAX_OCR_RETRIES) {
+            docRetryCounts.remove(docKey)
+            true
+        } else false
+    }
+
+    internal fun clearRetryCount(docKey: String) {
+        synchronized(inFlightLock) { docRetryCounts.remove(docKey) }
+    }
+
+    internal fun tryClaimDocKey(docKey: String): Boolean = synchronized(inFlightLock) {
+        inFlightDocKeys.add(docKey)
+    }
+
+    internal fun releaseDocKey(docKey: String) {
+        synchronized(inFlightLock) { inFlightDocKeys.remove(docKey) }
+    }
+
+    private const val READ_MEDIA_IMAGES = "android.permission.READ_MEDIA_IMAGES"
+    private const val READ_MEDIA_VISUAL_USER_SELECTED = "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
+    private const val READ_EXTERNAL_STORAGE = "android.permission.READ_EXTERNAL_STORAGE"
+
+    /** Incremented whenever the app re-evaluates media permissions (e.g. on Activity resume). */
+    private val _permissionRevision = MutableStateFlow(0)
+    val permissionRevision: StateFlow<Int> = _permissionRevision.asStateFlow()
+
+    fun notePermissionStateChanged() {
+        _permissionRevision.value += 1
+    }
+
+    /** True when full images access OR Android 14/15 selected-photos access is granted. */
     fun hasImagePermission(context: Context): Boolean {
-        val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            "android.permission.READ_MEDIA_IMAGES"
-        } else {
-            "android.permission.READ_EXTERNAL_STORAGE"
+        return when {
+            Build.VERSION.SDK_INT >= 34 ->
+                isGranted(context, READ_MEDIA_IMAGES) || isGranted(context, READ_MEDIA_VISUAL_USER_SELECTED)
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+                isGranted(context, READ_MEDIA_IMAGES)
+            else -> isGranted(context, READ_EXTERNAL_STORAGE)
         }
-        return ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
     }
 
     fun hasPdfScanAccess(context: Context): Boolean {
@@ -193,13 +242,22 @@ object AutoMediaScanner {
         }
     }
 
+    /**
+     * On Android 14/15 both READ_MEDIA_IMAGES and READ_MEDIA_VISUAL_USER_SELECTED
+     * must be requested together so the user can pick "Select photos" safely.
+     */
     fun permissionsToRequest(): Array<String> {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            arrayOf("android.permission.READ_MEDIA_IMAGES")
-        } else {
-            arrayOf("android.permission.READ_EXTERNAL_STORAGE")
+        return when {
+            Build.VERSION.SDK_INT >= 34 ->
+                arrayOf(READ_MEDIA_IMAGES, READ_MEDIA_VISUAL_USER_SELECTED)
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+                arrayOf(READ_MEDIA_IMAGES)
+            else -> arrayOf(READ_EXTERNAL_STORAGE)
         }
     }
+
+    private fun isGranted(context: Context, permission: String): Boolean =
+        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
     private data class MediaCandidate(
         val uri: Uri,
@@ -213,97 +271,116 @@ object AutoMediaScanner {
         context: Context,
         groupTitle: String,
         lookbackMillis: Long = DEFAULT_LOOKBACK_MS
-    ): MediaScanSummary = scanMutex.withLock {
-        val cutoffMillis = System.currentTimeMillis() - lookbackMillis
-        val cutoffSeconds = cutoffMillis / 1000L
+    ): MediaScanSummary = withContext(Dispatchers.IO) {
+        // Collect candidates under the lock only; release it before OCR/DB work.
+        val (uniqueImages, uniquePdfs) = scanMutex.withLock {
+            val cutoffMillis = System.currentTimeMillis() - lookbackMillis
+            val cutoffSeconds = cutoffMillis / 1000L
+
+            val imageCandidates = mutableListOf<MediaCandidate>()
+            val pdfCandidates = mutableListOf<MediaCandidate>()
+
+            // 1. Direct WhatsApp Media directories (highest accuracy when All Files access is granted)
+            if (hasPdfScanAccess(context)) {
+                imageCandidates.addAll(collectDirectWhatsAppFiles(cutoffMillis, isPdf = false, limit = MAX_IMAGES_PER_SCAN))
+                pdfCandidates.addAll(collectDirectWhatsAppFiles(cutoffMillis, isPdf = true, limit = MAX_PDFS_PER_SCAN))
+            }
+
+            // 2. MediaStore Images (STRICTLY WhatsApp folders only — never phone screenshots or gallery photos!)
+            if (hasImagePermission(context) && imageCandidates.size < MAX_IMAGES_PER_SCAN) {
+                imageCandidates.addAll(
+                    collectMediaStoreImages(
+                        context = context,
+                        cutoffSeconds = cutoffSeconds,
+                        limit = MAX_IMAGES_PER_SCAN
+                    )
+                )
+            }
+
+            // 3. MediaStore Files + Downloads for PDFs (strictly WhatsApp paths on Android 10+)
+            if (pdfCandidates.size < MAX_PDFS_PER_SCAN) {
+                pdfCandidates.addAll(
+                    collectMediaStorePdfs(
+                        context = context,
+                        cutoffSeconds = cutoffSeconds,
+                        limit = MAX_PDFS_PER_SCAN
+                    )
+                )
+            }
+
+            // De-duplicate by docKey
+            imageCandidates.distinctBy { it.docKey }.take(MAX_IMAGES_PER_SCAN) to
+                pdfCandidates.distinctBy { it.docKey }.take(MAX_PDFS_PER_SCAN)
+        }
+
         var imagesScanned = 0
         var pdfsScanned = 0
         var inserted = 0
         var skipped = 0
         var ocrFailures = 0
 
-        val imageCandidates = mutableListOf<MediaCandidate>()
-        val pdfCandidates = mutableListOf<MediaCandidate>()
-
-        // 1. Direct WhatsApp Media directories (highest accuracy when All Files access is granted)
-        if (hasPdfScanAccess(context)) {
-            imageCandidates.addAll(collectDirectWhatsAppFiles(cutoffMillis, isPdf = false, limit = MAX_IMAGES_PER_SCAN))
-            pdfCandidates.addAll(collectDirectWhatsAppFiles(cutoffMillis, isPdf = true, limit = MAX_PDFS_PER_SCAN))
-        }
-
-        // 2. MediaStore Images (STRICTLY WhatsApp folders only — never phone screenshots or gallery photos!)
-        if (hasImagePermission(context) && imageCandidates.size < MAX_IMAGES_PER_SCAN) {
-            imageCandidates.addAll(
-                collectMediaStoreImages(
-                    context = context,
-                    cutoffSeconds = cutoffSeconds,
-                    limit = MAX_IMAGES_PER_SCAN
-                )
-            )
-        }
-
-        // 3. MediaStore Files + Downloads for PDFs (strictly WhatsApp paths on Android 10+)
-        if (pdfCandidates.size < MAX_PDFS_PER_SCAN) {
-            pdfCandidates.addAll(
-                collectMediaStorePdfs(
-                    context = context,
-                    cutoffSeconds = cutoffSeconds,
-                    limit = MAX_PDFS_PER_SCAN
-                )
-            )
-        }
-
-        // De-duplicate by docKey
-        val uniqueImages = imageCandidates.distinctBy { it.docKey }.take(MAX_IMAGES_PER_SCAN)
-        val uniquePdfs = pdfCandidates.distinctBy { it.docKey }.take(MAX_PDFS_PER_SCAN)
-
         for (c in uniqueImages) {
-            if (AppPrefs.isDocKeyScanned(context, c.docKey)) continue
-            imagesScanned++
-            val summary = AutoDocumentIngestor.ingestImageUri(
-                context = context,
-                uri = c.uri,
-                groupTitle = groupTitle,
-                sourceTag = c.sourceTag,
-                timestampMillis = c.timestampMillis,
-                hintText = cleanFilenameHint(c.displayName)
-            )
-            if (summary == null) {
-                Log.w(TAG, "Image unreadable, will retry later: ${c.uri}")
-                continue
+            if (AppPrefs.isDocKeyScanned(context, c.docKey) || !tryClaimDocKey(c.docKey)) continue
+            try {
+                imagesScanned++
+                val summary = AutoDocumentIngestor.ingestImageUri(
+                    context = context,
+                    uri = c.uri,
+                    groupTitle = groupTitle,
+                    sourceTag = c.sourceTag,
+                    timestampMillis = c.timestampMillis,
+                    hintText = cleanFilenameHint(c.displayName)
+                )
+                if (summary == null) {
+                    Log.w(TAG, "Image unreadable, will retry later: ${c.uri}")
+                    continue
+                }
+                if (summary.ocrFailed) {
+                    ocrFailures++
+                    if (shouldStopRetrying(c.docKey)) {
+                        AppPrefs.markDocKeyScanned(context, c.docKey)
+                    }
+                    continue
+                }
+                clearRetryCount(c.docKey)
+                AppPrefs.markDocKeyScanned(context, c.docKey)
+                inserted += summary.inserted
+                skipped += summary.skippedDuplicate
+            } finally {
+                releaseDocKey(c.docKey)
             }
-            if (summary.ocrFailed) {
-                ocrFailures++
-                // Do NOT mark as scanned on transient ML Kit error so it retries next time!
-                continue
-            }
-            AppPrefs.markDocKeyScanned(context, c.docKey)
-            inserted += summary.inserted
-            skipped += summary.skippedDuplicate
         }
 
         for (c in uniquePdfs) {
-            if (AppPrefs.isDocKeyScanned(context, c.docKey)) continue
-            pdfsScanned++
-            val summary = AutoDocumentIngestor.ingestPdfUri(
-                context = context,
-                uri = c.uri,
-                groupTitle = groupTitle,
-                sourceTag = c.sourceTag,
-                timestampMillis = c.timestampMillis,
-                hintText = cleanFilenameHint(c.displayName)
-            )
-            if (summary == null) {
-                Log.w(TAG, "PDF unreadable, will retry later: ${c.uri}")
-                continue
+            if (AppPrefs.isDocKeyScanned(context, c.docKey) || !tryClaimDocKey(c.docKey)) continue
+            try {
+                pdfsScanned++
+                val summary = AutoDocumentIngestor.ingestPdfUri(
+                    context = context,
+                    uri = c.uri,
+                    groupTitle = groupTitle,
+                    sourceTag = c.sourceTag,
+                    timestampMillis = c.timestampMillis,
+                    hintText = cleanFilenameHint(c.displayName)
+                )
+                if (summary == null) {
+                    Log.w(TAG, "PDF unreadable, will retry later: ${c.uri}")
+                    continue
+                }
+                if (summary.ocrFailed) {
+                    ocrFailures++
+                    if (shouldStopRetrying(c.docKey)) {
+                        AppPrefs.markDocKeyScanned(context, c.docKey)
+                    }
+                    continue
+                }
+                clearRetryCount(c.docKey)
+                AppPrefs.markDocKeyScanned(context, c.docKey)
+                inserted += summary.inserted
+                skipped += summary.skippedDuplicate
+            } finally {
+                releaseDocKey(c.docKey)
             }
-            if (summary.ocrFailed) {
-                ocrFailures++
-                continue
-            }
-            AppPrefs.markDocKeyScanned(context, c.docKey)
-            inserted += summary.inserted
-            skipped += summary.skippedDuplicate
         }
 
         MediaScanSummary(imagesScanned, pdfsScanned, inserted, skipped, ocrFailures)
@@ -319,55 +396,67 @@ object AutoMediaScanner {
         expectedFilenames: Set<String>,
         groupTitle: String,
         windowStartMillis: Long
-    ): MediaScanSummary = scanMutex.withLock {
+    ): MediaScanSummary = withContext(Dispatchers.IO) {
         val wantedLower = expectedFilenames
             .map { it.trim().lowercase(Locale.ROOT) }
             .filter { it.endsWith(".pdf") && it.length >= 5 }
             .toSet()
-        if (wantedLower.isEmpty()) return@withLock MediaScanSummary(0, 0, 0, 0, 0)
+        if (wantedLower.isEmpty()) return@withContext MediaScanSummary(0, 0, 0, 0, 0)
 
-        val cutoffMillis = windowStartMillis - 60_000L
-        val cutoffSeconds = cutoffMillis / 1000L
-        val candidates = mutableListOf<MediaCandidate>()
+        val candidates = scanMutex.withLock {
+            val cutoffMillis = windowStartMillis - 60_000L
+            val cutoffSeconds = cutoffMillis / 1000L
+            val found = mutableListOf<MediaCandidate>()
 
-        if (hasPdfScanAccess(context)) {
-            candidates.addAll(
-                collectDirectWhatsAppFiles(cutoffMillis, isPdf = true, limit = 50)
+            if (hasPdfScanAccess(context)) {
+                found.addAll(
+                    collectDirectWhatsAppFiles(cutoffMillis, isPdf = true, limit = 50)
+                        .filter { it.displayName?.lowercase(Locale.ROOT) in wantedLower }
+                )
+            }
+            // MediaStore / SAF fallback works even when MANAGE_EXTERNAL_STORAGE is unavailable.
+            found.addAll(
+                collectMediaStorePdfs(context, cutoffSeconds, limit = 50)
                     .filter { it.displayName?.lowercase(Locale.ROOT) in wantedLower }
             )
+            found.distinctBy { it.docKey }
         }
-        candidates.addAll(
-            collectMediaStorePdfs(context, cutoffSeconds, limit = 50)
-                .filter { it.displayName?.lowercase(Locale.ROOT) in wantedLower }
-        )
 
         var pdfsScanned = 0
         var inserted = 0
         var skipped = 0
         var ocrFailures = 0
 
-        for (c in candidates.distinctBy { it.docKey }) {
-            if (AppPrefs.isDocKeyScanned(context, c.docKey)) continue
-            pdfsScanned++
-            val summary = AutoDocumentIngestor.ingestPdfUri(
-                context = context,
-                uri = c.uri,
-                groupTitle = groupTitle,
-                sourceTag = c.sourceTag,
-                timestampMillis = c.timestampMillis,
-                hintText = cleanFilenameHint(c.displayName)
-            )
-            if (summary == null) {
-                Log.w(TAG, "Matched PDF unreadable yet, will retry: ${c.uri}")
-                continue
+        for (c in candidates) {
+            if (AppPrefs.isDocKeyScanned(context, c.docKey) || !tryClaimDocKey(c.docKey)) continue
+            try {
+                pdfsScanned++
+                val summary = AutoDocumentIngestor.ingestPdfUri(
+                    context = context,
+                    uri = c.uri,
+                    groupTitle = groupTitle,
+                    sourceTag = c.sourceTag,
+                    timestampMillis = c.timestampMillis,
+                    hintText = cleanFilenameHint(c.displayName)
+                )
+                if (summary == null) {
+                    Log.w(TAG, "Matched PDF unreadable yet, will retry: ${c.uri}")
+                    continue
+                }
+                if (summary.ocrFailed) {
+                    ocrFailures++
+                    if (shouldStopRetrying(c.docKey)) {
+                        AppPrefs.markDocKeyScanned(context, c.docKey)
+                    }
+                    continue
+                }
+                clearRetryCount(c.docKey)
+                AppPrefs.markDocKeyScanned(context, c.docKey)
+                inserted += summary.inserted
+                skipped += summary.skippedDuplicate
+            } finally {
+                releaseDocKey(c.docKey)
             }
-            if (summary.ocrFailed) {
-                ocrFailures++
-                continue
-            }
-            AppPrefs.markDocKeyScanned(context, c.docKey)
-            inserted += summary.inserted
-            skipped += summary.skippedDuplicate
         }
         MediaScanSummary(0, pdfsScanned, inserted, skipped, ocrFailures)
     }
@@ -518,6 +607,9 @@ object AutoMediaScanner {
         ).apply {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 add(MediaStore.MediaColumns.RELATIVE_PATH)
+            } else {
+                @Suppress("DEPRECATION")
+                add(MediaStore.MediaColumns.DATA)
             }
         }.toTypedArray()
 
@@ -539,7 +631,10 @@ object AutoMediaScanner {
                     val nameCol = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
                     val relCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
-                    } else -1
+                    } else {
+                        @Suppress("DEPRECATION")
+                        cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+                    }
 
                     while (cursor.moveToNext() && out.size < limit * 2) {
                         val rel = if (relCol >= 0) cursor.getString(relCol).orEmpty() else ""
@@ -567,12 +662,17 @@ object AutoMediaScanner {
         val n = name.orEmpty().lowercase(Locale.ROOT)
         val p = pathOrRel.orEmpty().lowercase(Locale.ROOT)
         val combined = "$p/$n"
-        val blockedTokens = listOf(
+        val contentTokens = listOf(
             "screenshot", "screen_shot", "screen-shot", "screencap", "screen_cap",
-            "screenrecord", "screen_record", "/dcim", "/camera", "/sent", "/private",
+            "screenrecord", "screen_record", "/sent", "/private",
             "/stickers", "/.statuses", "/statuses", "/thumbnails", "fb_img_"
         )
-        return blockedTokens.any { combined.contains(it) }
+        if (contentTokens.any { combined.contains(it) }) return true
+        // WhatsApp images are often saved under DCIM/WhatsApp Images or Camera/WhatsApp Images.
+        // Never let the /dcim or /camera folder tokens block WhatsApp media.
+        if (combined.contains("whatsapp")) return false
+        val locationTokens = listOf("/dcim", "/camera")
+        return locationTokens.any { combined.contains(it) }
     }
 
     internal fun cleanFilenameHint(name: String?): String? {
@@ -591,14 +691,18 @@ object WatchedFolderScanner {
         context: Context,
         folderUri: Uri,
         groupTitle: String,
-        maxFiles: Int = 12,
+        maxFiles: Int = 20,
         cutoffMillis: Long = 0L
-    ): FolderScanSummary {
-        val tree = DocumentFile.fromTreeUri(context, folderUri) ?: return FolderScanSummary(0, 0, 0)
-        val files = tree.listFiles()
+    ): FolderScanSummary = withContext(Dispatchers.IO) {
+        val tree = DocumentFile.fromTreeUri(context, folderUri) ?: return@withContext FolderScanSummary(0, 0, 0)
+        // Null-check listFiles(): SAF can return null when a folder is stale/unreadable.
+        val files = tree.listFiles().orEmpty()
             .filter { it.isFile }
-            .filter { cutoffMillis <= 0L || it.lastModified() >= cutoffMillis }
-            .filter { !AutoMediaScanner.isScreenshotOrExcludedMedia(it.name, folderUri.toString()) }
+            // lastModified() <= 0 is unknown, not old: treat as eligible.
+            .filter { cutoffMillis <= 0L || it.lastModified() <= 0L || it.lastModified() >= cutoffMillis }
+            // Test exclusion tokens against the relative child path / filename ONLY.
+            // Never match against the root folder's own URI (e.g. "Documents/Sent Reports").
+            .filter { !AutoMediaScanner.isScreenshotOrExcludedMedia(it.name, relativeChildPath(tree.uri, it.uri)) }
             .sortedByDescending { it.lastModified() }
             .take(maxFiles)
 
@@ -610,32 +714,51 @@ object WatchedFolderScanner {
         for (doc in files) {
             val name = doc.name.orEmpty()
             val lower = name.lowercase(Locale.ROOT)
-            val key = "saf:${doc.uri}:${doc.lastModified()}"
-            if (AppPrefs.isDocKeyScanned(context, key)) continue
-
-            val hint = AutoMediaScanner.cleanFilenameHint(name)
-            val summary = when {
-                lower.endsWith(".pdf") -> {
-                    scanned++
-                    AutoDocumentIngestor.ingestPdfUri(context, doc.uri, groupTitle, "FOLDER_PDF", doc.lastModified(), hint)
+            val modified = doc.lastModified().let { if (it > 0L) it else 0L }
+            val ingestTs = if (modified > 0L) modified else System.currentTimeMillis()
+            val key = "saf:${doc.uri}:${modified}"
+            if (AppPrefs.isDocKeyScanned(context, key) || !AutoMediaScanner.tryClaimDocKey(key)) continue
+            try {
+                val hint = AutoMediaScanner.cleanFilenameHint(name)
+                val summary = when {
+                    lower.endsWith(".pdf") -> {
+                        scanned++
+                        AutoDocumentIngestor.ingestPdfUri(context, doc.uri, groupTitle, "FOLDER_PDF", ingestTs, hint)
+                    }
+                    lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp") -> {
+                        scanned++
+                        AutoDocumentIngestor.ingestImageUri(context, doc.uri, groupTitle, "FOLDER_IMG", ingestTs, hint)
+                    }
+                    else -> null
                 }
-                lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp") -> {
-                    scanned++
-                    AutoDocumentIngestor.ingestImageUri(context, doc.uri, groupTitle, "FOLDER_IMG", doc.lastModified(), hint)
+                if (summary != null) {
+                    if (summary.ocrFailed) {
+                        ocrFailures++
+                        if (AutoMediaScanner.shouldStopRetrying(key)) {
+                            AppPrefs.markDocKeyScanned(context, key)
+                        }
+                    } else {
+                        AutoMediaScanner.clearRetryCount(key)
+                        AppPrefs.markDocKeyScanned(context, key)
+                        inserted += summary.inserted
+                        skipped += summary.skippedDuplicate
+                    }
                 }
-                else -> null
-            }
-            if (summary != null) {
-                if (summary.ocrFailed) {
-                    ocrFailures++
-                } else {
-                    AppPrefs.markDocKeyScanned(context, key)
-                    inserted += summary.inserted
-                    skipped += summary.skippedDuplicate
-                }
+            } finally {
+                AutoMediaScanner.releaseDocKey(key)
             }
         }
-        return FolderScanSummary(scanned, inserted, skipped, ocrFailures)
+        return@withContext FolderScanSummary(scanned, inserted, skipped, ocrFailures)
+    }
+
+    /** Returns the decoded child path relative to the SAF tree root, or null if unavailable. */
+    private fun relativeChildPath(rootUri: Uri, childUri: Uri): String? {
+        val rootRaw = rootUri.path?.substringAfter("/tree/", "") ?: return null
+        val childRaw = childUri.path?.substringAfter("/document/", "") ?: return null
+        val root = runCatching { Uri.decode(rootRaw) }.getOrDefault(rootRaw)
+        val child = runCatching { Uri.decode(childRaw) }.getOrDefault(childRaw)
+        if (!child.startsWith(root)) return null
+        return child.removePrefix(root).trimStart('/').takeIf { it.isNotEmpty() }
     }
 }
 
@@ -645,25 +768,26 @@ object AutoScanCoordinator {
     suspend fun scanWatchedFolderOnly(
         context: Context,
         lookbackMillis: Long = DEFAULT_LOOKBACK_MS
-    ): FolderScanSummary? {
+    ): FolderScanSummary? = withContext(Dispatchers.IO) {
         val groupTitle = AppPrefs.syncClassifierKeyword(context)
-        val folderUriRaw = AppPrefs.getWatchedFolderUri(context) ?: return null
+        val folderUriRaw = AppPrefs.getWatchedFolderUri(context) ?: return@withContext null
         val cutoffMillis = System.currentTimeMillis() - lookbackMillis
-        return runCatching {
+        runCatching {
             WatchedFolderScanner.scanFolder(context, Uri.parse(folderUriRaw), groupTitle, cutoffMillis = cutoffMillis)
         }.getOrNull()
     }
 
-    suspend fun scanAll(context: Context, lookbackMillis: Long = DEFAULT_LOOKBACK_MS): AutoScanSummary {
-        val groupTitle = AppPrefs.syncClassifierKeyword(context)
-        val cutoffMillis = System.currentTimeMillis() - lookbackMillis
-        val mediaSummary = AutoMediaScanner.scanRecentMedia(context, groupTitle, lookbackMillis)
-        val folderUriRaw = AppPrefs.getWatchedFolderUri(context)
-        val folderSummary = folderUriRaw?.let { raw ->
-            runCatching {
-                WatchedFolderScanner.scanFolder(context, Uri.parse(raw), groupTitle, cutoffMillis = cutoffMillis)
-            }.getOrNull()
+    suspend fun scanAll(context: Context, lookbackMillis: Long = DEFAULT_LOOKBACK_MS): AutoScanSummary =
+        withContext(Dispatchers.IO) {
+            val groupTitle = AppPrefs.syncClassifierKeyword(context)
+            val cutoffMillis = System.currentTimeMillis() - lookbackMillis
+            val mediaSummary = AutoMediaScanner.scanRecentMedia(context, groupTitle, lookbackMillis)
+            val folderUriRaw = AppPrefs.getWatchedFolderUri(context)
+            val folderSummary = folderUriRaw?.let { raw ->
+                runCatching {
+                    WatchedFolderScanner.scanFolder(context, Uri.parse(raw), groupTitle, cutoffMillis = cutoffMillis)
+                }.getOrNull()
+            }
+            AutoScanSummary(media = mediaSummary, folder = folderSummary)
         }
-        return AutoScanSummary(media = mediaSummary, folder = folderSummary)
-    }
 }

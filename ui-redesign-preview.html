@@ -1,0 +1,983 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>TSD Desk — UI Refresh Preview v1.2.25</title>
+<style>
+  :root{ --font:'Segoe UI',Roboto,'Noto Sans',system-ui,-apple-system,sans-serif; --mono:'Roboto Mono',ui-monospace,monospace; }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0;font-family:var(--font);background:#070b11;color:#e5edf5;min-height:100%}
+  body{display:flex;flex-direction:column;align-items:center;padding:12px 10px 36px;gap:10px}
+
+  /* preview chrome */
+  .pv{width:100%;max-width:420px;display:flex;flex-direction:column;gap:7px}
+  .pv-top{display:flex;justify-content:space-between;align-items:center;padding:0 3px}
+  .pv-top b{font-size:13.5px}.pv-top span{font-size:10.5px;color:#8fa3b8}
+  .pv-row{display:flex;gap:5px;overflow-x:auto;scrollbar-width:none;padding-bottom:1px}
+  .pv-row::-webkit-scrollbar{display:none}
+  .pv-btn{flex:0 0 auto;border:1px solid #1e2b3d;background:#101927;color:#a9bdd4;padding:6px 10px;border-radius:9px;font-size:11px;font-weight:700;cursor:pointer;font-family:var(--font)}
+  .pv-btn.active{background:linear-gradient(135deg,#0f766e,#059669);color:#fff;border-color:transparent}
+  .pv-swatch{flex:1;display:flex;align-items:center;justify-content:center;gap:5px;padding:6px 3px;border-radius:9px;font-size:10.5px;font-weight:700;border:1px solid #1e2b3d;background:#101927;color:#a9bdd4;cursor:pointer;font-family:var(--font)}
+  .pv-swatch i{width:8px;height:8px;border-radius:50%}
+  .pv-swatch.active{border-color:#34d399;color:#fff;background:#12241f}
+
+  /* phone + themes */
+  .phone{
+    width:100%;max-width:420px;height:820px;max-height:calc(100vh - 128px);min-height:620px;
+    border-radius:34px;position:relative;overflow:hidden;display:flex;flex-direction:column;
+    background:var(--bg);color:var(--text);border:1px solid var(--line);
+    box-shadow:0 24px 70px rgba(0,0,0,.55), 0 0 0 6px rgba(255,255,255,.03);
+    transition:background .3s,color .3s;
+  }
+  .phone[data-theme="emerald"]{
+    --bg:#061411;--surface:#0D211C;--surface2:#15322B;--text:#E2F5EE;--muted:#97C2B4;--line:#1C453B;
+    --primary:#34D399;--onPrimary:#04241C;--gold:#FBBF24;--danger:#F87171;
+    --navy:#0B3B33;--deep:#06231F;--mid:#12564A;--glow:52,211,153;--glass:rgba(255,255,255,.055);
+  }
+  .phone[data-theme="midnight"]{
+    --bg:#0A0A1F;--surface:#12122E;--surface2:#20204A;--text:#E8E8FA;--muted:#A9A9D6;--line:#33336A;
+    --primary:#22D3EE;--onPrimary:#062330;--gold:#FB923C;--danger:#FB7185;
+    --navy:#141433;--deep:#090920;--mid:#252563;--glow:34,211,238;--glass:rgba(255,255,255,.055);
+  }
+  .phone[data-theme="saffron"]{
+    --bg:#FFF9EC;--surface:#FFFDF6;--surface2:#F6E7CE;--text:#2B1A0E;--muted:#7A5338;--line:#E5CFB2;
+    --primary:#9A3412;--onPrimary:#FFFFFF;--gold:#B45309;--danger:#DC2626;
+    --navy:#7C2D12;--deep:#4A1508;--mid:#B45309;--glow:217,119,6;--glass:rgba(124,45,18,.055);
+  }
+  .phone[data-theme="saffron"] .on-navy{color:#FFF7ED}
+  .ico{width:20px;height:20px;flex:0 0 auto;display:inline-block;vertical-align:middle}
+  .ico.sm{width:16px;height:16px}.ico.xs{width:13px;height:13px}.ico.lg{width:26px;height:26px}
+
+  /* top bar */
+  .topbar{
+    position:relative;padding:14px 8px 12px;display:flex;align-items:center;gap:2px;
+    background:linear-gradient(135deg,var(--deep) 0%,var(--navy) 55%,var(--mid) 100%);
+    color:#fff;overflow:hidden;
+  }
+  .topbar::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:.5;
+    background:repeating-linear-gradient(115deg,rgba(255,255,255,.05) 0 1px,transparent 1px 26px),
+    radial-gradient(120px 60px at 88% 0%,rgba(255,255,255,.16),transparent 70%);}
+  .topbar>*{position:relative;z-index:1}
+  .tb-btn{width:38px;height:38px;border-radius:12px;display:flex;align-items:center;justify-content:center;color:#fff;background:transparent;border:0;cursor:pointer;position:relative;flex:0 0 auto}
+  .tb-btn:active{background:rgba(255,255,255,.12)}
+  .tb-btn .dot{position:absolute;top:7px;right:7px;width:7px;height:7px;border-radius:50%;background:var(--gold);border:1.5px solid var(--navy)}
+  .tb-btn .badge{position:absolute;top:3px;right:2px;min-width:16px;height:16px;padding:0 4px;border-radius:9px;background:#FB7185;color:#fff;font-size:9px;font-weight:800;display:flex;align-items:center;justify-content:center;border:1.5px solid var(--navy)}
+  .brand{flex:1;display:flex;align-items:center;gap:8px;min-width:0;padding-left:2px}
+  .brand-logo{width:30px;height:30px;border-radius:10px;background:linear-gradient(140deg,rgba(255,255,255,.22),rgba(255,255,255,.06));border:1px solid rgba(255,255,255,.22);display:flex;align-items:center;justify-content:center;font-size:15px}
+  .brand-name{font-size:16.5px;font-weight:800;letter-spacing:.2px;line-height:1.05;white-space:nowrap}
+  .brand-sub{font-size:9px;letter-spacing:1.1px;opacity:.72;font-weight:700;text-transform:uppercase}
+  .live{width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;position:relative;flex:0 0 auto}
+  .live .halo{position:absolute;inset:0;border-radius:50%;background:rgba(74,222,128,.22);animation:pulse 2s ease-in-out infinite}
+  .live .core{width:9px;height:9px;border-radius:50%;background:#4ADE80;box-shadow:0 0 10px #4ADE80}
+  @keyframes pulse{0%,100%{transform:scale(.85);opacity:.6}50%{transform:scale(1.15);opacity:1}}
+
+  /* tab rail */
+  .tabs{display:flex;gap:7px;overflow-x:auto;padding:10px 12px 9px;scrollbar-width:none;background:linear-gradient(180deg,var(--surface),var(--bg));border-bottom:1px solid var(--line)}
+  .tabs::-webkit-scrollbar{display:none}
+  .tab{flex:0 0 auto;display:flex;align-items:center;gap:6px;padding:7px 10px 7px 8px;border-radius:13px;cursor:pointer;border:1px solid transparent;background:var(--surface2);color:var(--text);font-size:12px;font-weight:600;transition:.2s;position:relative}
+  .tab .ticon{width:24px;height:24px;border-radius:8px;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--acc) 18%,transparent);color:var(--acc)}
+  .tab .tcount{font-size:9.5px;font-weight:800;padding:1px 6px;border-radius:8px;background:color-mix(in srgb,var(--acc) 16%,transparent);color:var(--acc)}
+  .tab .tdot{width:6px;height:6px;border-radius:50%;background:var(--gold)}
+  .tab.on{color:#fff;background:linear-gradient(135deg,var(--acc),color-mix(in srgb,var(--acc) 65%,#000));border-color:rgba(255,255,255,.16);box-shadow:0 6px 18px color-mix(in srgb,var(--acc) 38%,transparent)}
+  .tab.on .ticon{background:rgba(255,255,255,.2);color:#fff}
+  .tab.on .tcount{background:rgba(255,255,255,.22);color:#fff}
+
+  /* filter row */
+  .filters{display:flex;gap:6px;overflow-x:auto;padding:9px 12px 2px;scrollbar-width:none}
+  .filters::-webkit-scrollbar{display:none}
+  .fchip{flex:0 0 auto;display:flex;align-items:center;gap:4px;font-size:11px;font-weight:700;padding:5px 10px;border-radius:20px;border:1px solid var(--line);background:var(--surface);color:var(--muted);cursor:pointer}
+  .fchip.on{background:color-mix(in srgb,var(--primary) 16%,transparent);border-color:color-mix(in srgb,var(--primary) 55%,transparent);color:var(--primary)}
+
+  /* message list */
+  .list{flex:1;overflow-y:auto;padding:6px 12px 100px;display:flex;flex-direction:column;gap:11px;scrollbar-width:none}
+  .list::-webkit-scrollbar{display:none}
+  .date-h{display:flex;align-items:center;gap:8px;margin-top:6px}
+  .date-h .ln{flex:1;height:1px;background:linear-gradient(90deg,transparent,var(--line))}
+  .date-h .ln.r{background:linear-gradient(90deg,var(--line),transparent)}
+  .date-h b{font-size:10.5px;letter-spacing:1px;font-weight:800;color:var(--primary);white-space:nowrap}
+  .date-h span{font-size:10px;font-weight:700;color:var(--muted);background:var(--surface2);padding:2px 7px;border-radius:8px}
+
+  .mcard{position:relative;border-radius:18px;padding:12px 12px 9px 15px;background:linear-gradient(160deg,var(--surface2),var(--surface) 65%);border:1px solid var(--line);box-shadow:0 8px 22px rgba(0,0,0,.16);overflow:hidden}
+  .phone[data-theme="saffron"] .mcard{box-shadow:0 8px 22px rgba(124,45,18,.08)}
+  .mcard::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:linear-gradient(180deg,var(--acc),color-mix(in srgb,var(--acc) 45%,transparent))}
+  .mcard.pinned{border-color:color-mix(in srgb,var(--gold) 70%,transparent);box-shadow:0 8px 24px color-mix(in srgb,var(--gold) 18%,transparent)}
+  .mcard.pinned::before{background:linear-gradient(180deg,var(--gold),color-mix(in srgb,var(--gold) 45%,transparent))}
+  .mhead{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .badge{font-size:9.5px;font-weight:800;letter-spacing:.4px;text-transform:uppercase;padding:3px 8px;border-radius:7px;background:color-mix(in srgb,var(--acc) 17%,transparent);color:var(--acc)}
+  .tag{font-size:9.5px;font-weight:700;padding:3px 7px;border-radius:7px;background:var(--glass);color:var(--muted);border:1px solid var(--line)}
+  .pinflag{font-size:9px;font-weight:800;letter-spacing:.5px;padding:3px 6px;border-radius:6px;background:color-mix(in srgb,var(--gold) 20%,transparent);color:var(--gold);display:flex;align-items:center;gap:3px}
+  .mtime{margin-left:auto;font-size:10px;font-weight:600;color:var(--muted);display:flex;align-items:center;gap:3px}
+  .mtitle{display:flex;align-items:baseline;gap:7px;flex-wrap:wrap;margin-top:8px}
+  .mtitle .id{font-family:var(--mono);font-size:16px;font-weight:800;color:var(--acc);letter-spacing:-.2px}
+  .mtitle .route{font-size:12px;font-weight:700;color:var(--text)}
+  .mtitle .metric{font-size:10.5px;font-weight:800;color:var(--gold);background:color-mix(in srgb,var(--gold) 14%,transparent);padding:2px 7px;border-radius:7px}
+  .mbody{margin-top:6px;font-size:12.6px;line-height:1.55;color:color-mix(in srgb,var(--text) 92%,transparent);white-space:pre-line}
+  .mcard.done .mbody{opacity:.55}
+  .chips{display:flex;gap:5px;flex-wrap:wrap;margin-top:9px}
+  .hchip{font-size:10px;font-weight:700;padding:4px 8px;border-radius:8px;background:var(--glass);border:1px solid var(--line);color:var(--muted);display:flex;align-items:center;gap:4px}
+  .hchip.call{color:#10B981;border-color:rgba(16,185,129,.35);background:rgba(16,185,129,.1)}
+  .mnote{margin-top:9px;padding:7px 10px;border-radius:10px;border-left:3px solid var(--gold);background:color-mix(in srgb,var(--gold) 11%,transparent);font-size:11.5px;font-weight:600}
+  .mnote small{display:block;font-size:9px;letter-spacing:.6px;text-transform:uppercase;color:var(--gold);font-weight:800;margin-bottom:1px}
+  .mactions{margin-top:10px;display:flex;align-items:center;gap:2px;padding:2px 4px;border-radius:12px;background:color-mix(in srgb,var(--bg) 55%,transparent);border:1px solid color-mix(in srgb,var(--line) 70%,transparent)}
+  .act{flex:1;height:34px;border:0;background:transparent;border-radius:9px;display:flex;align-items:center;justify-content:center;color:var(--muted);cursor:pointer;position:relative}
+  .act:active{background:var(--glass)}
+  .act.gold{color:var(--gold)} .act.green{color:#10B981} .act.red{color:var(--danger)} .act.teach{color:var(--primary)}
+  .act .lbl{position:absolute;bottom:calc(100% + 8px);left:50%;transform:translateX(-50%);background:#000c;color:#fff;font-size:9px;padding:2px 6px;border-radius:5px;white-space:nowrap;opacity:0;pointer-events:none}
+  .act:active .lbl{opacity:1}
+  .asep{width:1px;height:16px;background:var(--line);opacity:.7}
+  .fab{position:absolute;right:16px;bottom:20px;width:56px;height:56px;border-radius:19px;border:0;cursor:pointer;color:#fff;display:flex;align-items:center;justify-content:center;background:linear-gradient(140deg,var(--primary),color-mix(in srgb,var(--primary) 60%,var(--mid)));box-shadow:0 10px 26px color-mix(in srgb,var(--primary) 42%,transparent),inset 0 1px 0 rgba(255,255,255,.35)}
+  .phone[data-theme="saffron"] .fab{color:#fff;background:linear-gradient(140deg,#B45309,#9A3412)}
+
+  /* generic overlay + sheet */
+  .overlay{position:absolute;inset:0;background:rgba(2,6,10,.55);backdrop-filter:blur(3px);z-index:20;display:none}
+  .overlay.show{display:block}
+  .sheet{position:absolute;left:0;right:0;bottom:0;top:7%;border-radius:26px 26px 0 0;background:var(--bg);border-top:1px solid var(--line);z-index:30;display:none;flex-direction:column;overflow:hidden;box-shadow:0 -18px 50px rgba(0,0,0,.4)}
+  .sheet.show{display:flex}
+  .grab{width:38px;height:4px;border-radius:4px;background:var(--line);margin:9px auto 2px;flex:0 0 auto}
+  .sheet-head{display:flex;align-items:center;gap:11px;padding:8px 16px 10px;flex:0 0 auto;border-bottom:1px solid color-mix(in srgb,var(--line) 65%,transparent)}
+  .sheet-head .htile{width:40px;height:40px;border-radius:13px;display:flex;align-items:center;justify-content:center;color:#fff;background:linear-gradient(140deg,var(--primary),color-mix(in srgb,var(--primary) 55%,var(--mid)));box-shadow:0 6px 16px color-mix(in srgb,var(--primary) 35%,transparent)}
+  .phone[data-theme="saffron"] .sheet-head .htile{color:#fff}
+  .sheet-head h2{margin:0;font-size:16.5px;font-weight:800;letter-spacing:.1px}
+  .sheet-head p{margin:2px 0 0;font-size:10.5px;color:var(--muted);font-weight:600}
+  .xbtn{margin-left:auto;width:34px;height:34px;border-radius:11px;border:1px solid var(--line);background:var(--surface);color:var(--muted);display:flex;align-items:center;justify-content:center;cursor:pointer}
+  .sheet-body{flex:1;overflow-y:auto;padding:12px 14px 30px;display:flex;flex-direction:column;gap:9px;scrollbar-width:none}
+  .sheet-body::-webkit-scrollbar{display:none}
+
+  /* accordion card */
+  .acc{border-radius:16px;background:linear-gradient(155deg,var(--surface2),var(--surface));border:1px solid var(--line);overflow:hidden}
+  .acc-h{display:flex;align-items:center;gap:11px;padding:11px 12px;cursor:pointer;user-select:none}
+  .acc-ic{width:36px;height:36px;border-radius:12px;display:flex;align-items:center;justify-content:center;flex:0 0 auto;color:var(--ic,var(--primary));background:color-mix(in srgb,var(--ic,var(--primary)) 15%,transparent);border:1px solid color-mix(in srgb,var(--ic,var(--primary)) 24%,transparent)}
+  .acc-t{flex:1;min-width:0}
+  .acc-t b{display:block;font-size:13px;font-weight:800;letter-spacing:.1px}
+  .acc-t span{display:block;font-size:10.5px;color:var(--muted);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+  .acc-chev{width:28px;height:28px;border-radius:9px;display:flex;align-items:center;justify-content:center;color:var(--muted);background:var(--glass);transition:transform .25s}
+  .acc.open .acc-chev{transform:rotate(180deg);color:var(--primary)}
+  .acc-body{display:none;padding:2px 12px 13px;border-top:1px dashed color-mix(in srgb,var(--line) 75%,transparent)}
+  .acc.open .acc-body{display:block}
+  .hint{font-size:10.5px;color:var(--muted);line-height:1.5;margin:8px 0 0}
+
+  /* small shared components */
+  .pill-row{display:flex;gap:6px;flex-wrap:wrap}
+  .seg{display:flex;gap:4px;padding:4px;border-radius:13px;background:color-mix(in srgb,var(--bg) 55%,transparent);border:1px solid var(--line)}
+  .seg button{flex:1;border:0;padding:8px 6px;border-radius:10px;background:transparent;color:var(--muted);font-size:11px;font-weight:800;cursor:pointer;font-family:var(--font);display:flex;align-items:center;justify-content:center;gap:5px}
+  .seg button.on{background:linear-gradient(135deg,var(--primary),color-mix(in srgb,var(--primary) 65%,var(--mid)));color:var(--onPrimary);box-shadow:0 4px 12px color-mix(in srgb,var(--primary) 30%,transparent)}
+  .phone[data-theme="saffron"] .seg button.on{color:#fff}
+  .step{display:flex;align-items:center;gap:7px;margin:12px 0 6px}
+  .step .n{width:20px;height:20px;border-radius:7px;font-size:10px;font-weight:900;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--primary) 18%,transparent);color:var(--primary);border:1px solid color-mix(in srgb,var(--primary) 35%,transparent)}
+  .step b{font-size:10.5px;letter-spacing:.7px;text-transform:uppercase;color:var(--primary)}
+  .btn{width:100%;border:0;border-radius:13px;padding:11px;font-size:12.5px;font-weight:800;cursor:pointer;font-family:var(--font);display:flex;align-items:center;justify-content:center;gap:6px}
+  .btn.pri{color:var(--onPrimary);background:linear-gradient(135deg,var(--primary),color-mix(in srgb,var(--primary) 62%,var(--mid)));box-shadow:0 8px 20px color-mix(in srgb,var(--primary) 30%,transparent)}
+  .phone[data-theme="saffron"] .btn.pri{color:#fff}
+  .btn.ghost{background:var(--surface2);color:var(--text);border:1px solid var(--line)}
+  .btn.half{flex:1;padding:9px 6px;font-size:11px}
+  .field{width:100%;border-radius:12px;border:1px solid var(--line);background:color-mix(in srgb,var(--bg) 55%,transparent);padding:10px 11px;font-family:var(--font);font-size:12px;color:var(--text);outline:none}
+  .field:focus{border-color:var(--primary)}
+  .switch{width:40px;height:23px;border-radius:13px;background:var(--surface2);border:1px solid var(--line);position:relative;flex:0 0 auto;cursor:pointer}
+  .switch::after{content:"";position:absolute;top:2px;left:2px;width:17px;height:17px;border-radius:50%;background:var(--muted);transition:.2s}
+  .switch.on{background:color-mix(in srgb,var(--primary) 35%,transparent);border-color:var(--primary)}
+  .switch.on::after{left:19px;background:var(--primary)}
+  .row{display:flex;align-items:center;gap:9px}
+  .row .grow{flex:1;min-width:0}
+  .row b.t{display:block;font-size:12.5px;font-weight:800}
+  .row small.s{display:block;font-size:10.5px;color:var(--muted);line-height:1.4;margin-top:1px}
+  .divider{height:1px;background:color-mix(in srgb,var(--line) 70%,transparent);margin:10px 0}
+  .swatch-row{display:flex;gap:5px;margin-top:5px}
+  .swatch-row i{width:15px;height:15px;border-radius:50%;border:1.5px solid rgba(255,255,255,.25)}
+  .toast{position:absolute;left:50%;bottom:92px;transform:translateX(-50%) translateY(20px);background:#0b0f14;color:#fff;font-size:11px;font-weight:700;padding:8px 13px;border-radius:12px;border:1px solid rgba(255,255,255,.14);opacity:0;pointer-events:none;transition:.25s;z-index:60;white-space:nowrap;max-width:92%;overflow:hidden;text-overflow:ellipsis}
+  .toast.show{opacity:1;transform:translateX(-50%)}
+</style>
+</head>
+<body>
+<style>
+  /* sidebar drawer */
+  .drawer{position:absolute;top:0;bottom:0;left:0;width:86%;max-width:345px;z-index:40;background:var(--bg);border-right:1px solid var(--line);transform:translateX(-104%);transition:transform .28s cubic-bezier(.2,.8,.2,1);display:flex;flex-direction:column;overflow:hidden}
+  .drawer.show{transform:translateX(0)}
+  .dr-head{position:relative;padding:18px 16px 16px;color:#fff;background:linear-gradient(150deg,var(--deep),var(--navy) 55%,var(--mid));overflow:hidden;flex:0 0 auto}
+  .dr-head::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:.55;background:repeating-linear-gradient(120deg,rgba(255,255,255,.055) 0 1px,transparent 1px 24px),radial-gradient(150px 90px at 90% 0%,rgba(255,255,255,.2),transparent 70%)}
+  .dr-head>*{position:relative;z-index:1}
+  .dr-brand{display:flex;align-items:center;gap:11px}
+  .dr-logo{width:46px;height:46px;border-radius:15px;background:linear-gradient(140deg,rgba(255,255,255,.25),rgba(255,255,255,.07));border:1px solid rgba(255,255,255,.25);display:flex;align-items:center;justify-content:center;font-size:23px;box-shadow:0 8px 18px rgba(0,0,0,.22)}
+  .dr-brand h3{margin:0;font-size:19px;font-weight:800;letter-spacing:.2px}
+  .dr-live{display:inline-flex;align-items:center;gap:5px;margin-top:4px;padding:3px 8px 3px 6px;border-radius:20px;font-size:9.5px;font-weight:800;letter-spacing:.5px;background:rgba(74,222,128,.16);border:1px solid rgba(74,222,128,.38);color:#BBF7D0;text-transform:uppercase}
+  .dr-live i{width:6px;height:6px;border-radius:50%;background:#4ADE80;box-shadow:0 0 7px #4ADE80}
+  .dr-live.off{background:rgba(251,191,36,.16);border-color:rgba(251,191,36,.4);color:#FDE68A}
+  .dr-live.off i{background:#FBBF24;box-shadow:none}
+  .dr-theme-tag{font-size:10px;opacity:.75;margin-top:6px;font-weight:700;letter-spacing:.4px}
+  .dr-x{position:absolute;top:14px;right:10px;z-index:2;width:32px;height:32px;border-radius:11px;border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.1);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer}
+  .dr-stats{display:flex;gap:7px;margin-top:14px}
+  .stat{flex:1;border-radius:13px;padding:8px 9px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.16);backdrop-filter:blur(4px)}
+  .stat b{display:block;font-size:17px;font-weight:800;line-height:1.1}
+  .stat span{display:flex;align-items:center;gap:4px;font-size:9px;font-weight:800;letter-spacing:.5px;text-transform:uppercase;opacity:.82;margin-top:2px}
+  .stat span i{width:6px;height:6px;border-radius:50%;background:var(--sc,#4ADE80)}
+  .dr-body{flex:1;overflow-y:auto;padding:12px 13px 26px;display:flex;flex-direction:column;gap:8px;scrollbar-width:none}
+  .dr-body::-webkit-scrollbar{display:none}
+  .dr-sec{font-size:9.5px;font-weight:900;letter-spacing:1.2px;color:var(--muted);text-transform:uppercase;padding:6px 3px 0}
+  .dr-acc{border-radius:14px;background:linear-gradient(155deg,var(--surface2),var(--surface));border:1px solid var(--line);overflow:hidden}
+  .dr-acc-h{display:flex;align-items:center;gap:9px;padding:10px 11px;cursor:pointer}
+  .dr-acc-ic{width:30px;height:30px;border-radius:10px;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--primary) 15%,transparent);color:var(--primary);border:1px solid color-mix(in srgb,var(--primary) 25%,transparent)}
+  .dr-acc-h b{flex:1;font-size:12.5px;font-weight:800}
+  .dr-acc-h .mini{font-size:9.5px;color:var(--muted);font-weight:700;background:var(--glass);padding:2px 6px;border-radius:7px}
+  .dr-chev{transition:transform .25s;color:var(--muted);display:flex}
+  .dr-acc.open .dr-chev{transform:rotate(180deg);color:var(--primary)}
+  .dr-acc-body{display:none;padding:0 11px 11px}
+  .dr-acc.open .dr-acc-body{display:block}
+  .theme-card{display:flex;align-items:center;gap:9px;padding:8px 9px;border-radius:11px;border:1px solid var(--line);background:color-mix(in srgb,var(--bg) 45%,transparent);margin-top:6px;cursor:pointer}
+  .theme-card.on{border-color:var(--primary);background:color-mix(in srgb,var(--primary) 10%,transparent)}
+  .theme-card b{font-size:11.5px;font-weight:800;display:block}
+  .theme-card small{font-size:9.5px;color:var(--muted)}
+  .theme-card .sw{display:flex;gap:3px}
+  .theme-card .sw i{width:13px;height:13px;border-radius:50%}
+  .theme-card .tick{margin-left:auto;color:var(--primary);font-weight:900;font-size:13px;opacity:0}
+  .theme-card.on .tick{opacity:1}
+  .fontctl{display:flex;gap:6px;align-items:center;margin-top:6px}
+  .fontctl button{flex:1;border-radius:11px;border:1px solid var(--line);background:color-mix(in srgb,var(--bg) 45%,transparent);color:var(--text);padding:8px 0;font-weight:800;font-size:14px;cursor:pointer;font-family:var(--font)}
+  .fontctl .pct{font-size:12px;flex:1.1;color:var(--primary)}
+  .dr-row{display:flex;align-items:center;gap:9px;padding:9px 9px;border-radius:11px;cursor:pointer;margin-top:5px;background:color-mix(in srgb,var(--bg) 35%,transparent);border:1px solid transparent}
+  .dr-row:active{border-color:var(--line)}
+  .dr-row .ri{width:28px;height:28px;border-radius:9px;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--rc,var(--primary)) 14%,transparent);color:var(--rc,var(--primary))}
+  .dr-row b{font-size:11.5px;font-weight:700;flex:1}
+  .dr-row .go{color:var(--muted);opacity:.7}
+  .dr-cta{margin-top:4px;border:0;border-radius:14px;padding:12px;color:var(--onPrimary);font-weight:800;font-size:12.5px;font-family:var(--font);cursor:pointer;display:flex;align-items:center;justify-content:center;gap:7px;background:linear-gradient(135deg,var(--primary),color-mix(in srgb,var(--primary) 62%,var(--mid)));box-shadow:0 8px 20px color-mix(in srgb,var(--primary) 30%,transparent)}
+  .phone[data-theme="saffron"] .dr-cta,.phone[data-theme="saffron"] .pv-btn.active{color:#fff}
+  .dr-foot{text-align:center;font-size:9.5px;color:var(--muted);padding:10px 0 2px;letter-spacing:.4px}
+
+  /* teach + lab */
+  .callout{border-radius:13px;padding:9px 11px;background:color-mix(in srgb,var(--primary) 10%,transparent);border:1px solid color-mix(in srgb,var(--primary) 30%,transparent);font-size:10.5px;line-height:1.5;color:var(--text)}
+  .callout b{color:var(--primary)}
+  .msg-box{border-radius:14px;padding:11px;background:linear-gradient(160deg,var(--surface2),var(--surface));border:1px solid var(--line);position:relative}
+  .msg-box .meta{display:flex;align-items:center;justify-content:space-between;font-size:9.5px;font-weight:800;letter-spacing:.5px;color:var(--muted);text-transform:uppercase;margin-bottom:5px}
+  .msg-box .meta button{border:0;background:color-mix(in srgb,var(--primary) 15%,transparent);color:var(--primary);font-weight:800;font-size:10px;padding:4px 9px;border-radius:8px;cursor:pointer;font-family:var(--font)}
+  .msg-box p{margin:0;font-size:12.3px;line-height:1.55}
+  .tok{display:inline-flex;align-items:center;gap:4px;padding:5px 9px;border-radius:9px;font-size:11px;font-weight:700;cursor:pointer;border:1px solid var(--line);background:var(--surface2);color:var(--text);transition:.15s}
+  .tok.on{background:color-mix(in srgb,var(--primary) 20%,transparent);border-color:var(--primary);color:var(--primary)}
+  .bchip{display:inline-flex;align-items:center;gap:4px;padding:6px 10px;border-radius:10px;font-size:10.5px;font-weight:800;cursor:pointer;border:1.5px solid transparent;background:color-mix(in srgb,var(--bc) 14%,transparent);color:var(--bc);white-space:nowrap}
+  .bchip.on{background:var(--bc);color:#fff;box-shadow:0 5px 14px color-mix(in srgb,var(--bc) 40%,transparent)}
+  .rule-row{display:flex;align-items:center;gap:8px;padding:8px 9px;border-radius:12px;background:color-mix(in srgb,var(--bg) 40%,transparent);border:1px solid var(--line);margin-top:6px}
+  .rule-row .bp{padding:3px 7px;border-radius:6px;font-size:8.5px;font-weight:900;color:#fff;letter-spacing:.3px}
+  .rule-row .kw{flex:1;font-size:11.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .rule-row .hits{font-size:9.5px;font-weight:800;color:var(--muted);background:var(--glass);padding:2px 6px;border-radius:7px}
+  .rule-row .del{border:0;background:transparent;color:var(--muted);cursor:pointer;display:flex;padding:3px}
+  .result-card{border-radius:16px;overflow:hidden;border:1px solid color-mix(in srgb,var(--acc,var(--primary)) 45%,transparent);background:linear-gradient(160deg,var(--surface2),var(--surface))}
+  .result-card .rh{padding:11px 13px;color:#fff;background:linear-gradient(135deg,var(--acc,var(--primary)),color-mix(in srgb,var(--acc,var(--primary)) 55%,#000));display:flex;align-items:center;gap:8px}
+  .result-card .rh b{font-size:14px;font-weight:800;flex:1}
+  .result-card .rb{padding:11px 13px;display:flex;flex-direction:column;gap:7px}
+  .kchip{display:inline-block;font-family:var(--mono);font-size:11px;font-weight:700;padding:4px 8px;border-radius:8px;background:color-mix(in srgb,var(--primary) 14%,transparent);color:var(--primary);border:1px solid color-mix(in srgb,var(--primary) 30%,transparent);align-self:flex-start}
+  .nomatch{border-radius:14px;padding:12px;border:1px dashed var(--gold);background:color-mix(in srgb,var(--gold) 9%,transparent);font-size:11.5px;line-height:1.5}
+  .nomatch b{display:flex;align-items:center;gap:6px;color:var(--gold);font-size:12px;margin-bottom:3px}
+
+  /* below-phone change list */
+  .notes{width:100%;max-width:420px;border-radius:18px;background:#0d1420;border:1px solid #1c2a3d;padding:14px 15px;font-size:12px;line-height:1.55;color:#b9c9db}
+  .notes h4{margin:0 0 8px;font-size:12.5px;color:#fff;letter-spacing:.2px;display:flex;align-items:center;gap:7px}
+  .notes ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px}
+  .notes li{display:flex;gap:8px;align-items:flex-start}
+  .notes li i{width:18px;height:18px;border-radius:6px;background:#0f3b32;color:#34d399;font-size:9px;font-weight:900;display:flex;align-items:center;justify-content:center;flex:0 0 auto;margin-top:1px;font-style:normal}
+  .notes li b{color:#e8f2fc}
+</style>
+<svg style="display:none" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+  <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3.5 10h17M8 3v4M16 3v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 1112 0v5l1.5 2h-15L6 16z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M10 19a2.2 2.2 0 004 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-train" viewBox="0 0 24 24"><rect x="5" y="3.5" width="14" height="14" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 10h14M8 17.5L6 21M16 17.5L18 21M9 6.5h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="9" cy="13.5" r="1" fill="currentColor"/><circle cx="15" cy="13.5" r="1" fill="currentColor"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 3h6l1 6 3 3v2H5v-2l3-3 1-6zM12 14v7" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.2 12.2l2.6 2.6 5-5.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8.5 10h7M8.5 14h5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 8V6.5A2.5 2.5 0 0013.5 4h-6A2.5 2.5 0 005 6.5v8A2.5 2.5 0 007.5 17H8" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="2.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="6" cy="12" r="2.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="18" cy="19" r="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.2 10.8l7.6-4.4M8.2 13.2l7.6 4.4" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="i-cap" viewBox="0 0 24 24"><path d="M2.5 9.5L12 4.5l9.5 5L12 14.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M6.5 12v4.3c1.5 1.5 3.5 2.2 5.5 2.2s4-.7 5.5-2.2V12M21.5 9.5v5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="19" cy="12" r="1.7" fill="currentColor"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9 7V5h6v2M7 7l1 12.5h8L17 7M10 11v5M14 11v5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7.5V12l3 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-swap" viewBox="0 0 24 24"><path d="M4 8h15l-3.5-3.5M20 16H5l3.5 3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4l9 16H3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 10v4.5M12 17.2v.2" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+  <symbol id="i-sync" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 0113-5.1M19.5 12a7.5 7.5 0 01-13 5.1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M17.5 3.5v3.6h-3.6M6.5 20.5v-3.6h3.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 3v2.4M12 18.6V21M3 12h2.4M18.6 12H21M5.6 5.6l1.7 1.7M16.7 16.7l1.7 1.7M18.4 5.6l-1.7 1.7M7.3 16.7l-1.7 1.7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 24 24"><path d="M6 3.5h8l4 4v13H6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M14 3.5v4h4M9 12h6M9 16h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2.5L5 13.5h5.5L10 21.5l8-11h-5.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/></symbol>
+  <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3.5a8.5 8.5 0 100 17c1.4 0 2.2-.8 2.2-1.8 0-1.2-.8-1.6-.8-2.6 0-1 .8-1.6 2-1.6h1.8c1.7 0 3-1.4 2.9-3.2C19.7 6.8 16.3 3.5 12 3.5z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8" cy="10" r="1.1" fill="currentColor"/><circle cx="12" cy="7.6" r="1.1" fill="currentColor"/><circle cx="16" cy="9.6" r="1.1" fill="currentColor"/><circle cx="8.4" cy="14.4" r="1.1" fill="currentColor"/></symbol>
+  <symbol id="i-font" viewBox="0 0 24 24"><path d="M4 19L9.5 5h1.5L16.5 19M6.5 14h7.5M17 12l3 3.5-3 3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 4v11M8 11l4 4 4-4M5 19.5h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8h3l1.5-2h7L17 8h3v11H4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="13.3" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="i-pdf" viewBox="0 0 24 24"><path d="M6 3.5h8l4 4v13H6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M14 3.5v4h4M8.5 17v-4h1.4a1.3 1.3 0 010 2.6H8.5M13 17v-4h1.6c1.5 0 2.4.9 2.4 2s-.9 2-2.4 2z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 6.5h6l2 2.2h9v10.8h-17z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-backup" viewBox="0 0 24 24"><path d="M12 20V9M8 13l4-4 4 4M5 4.5h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-restore" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1015 0 7.5 7.5 0 00-15 0zM4.5 12H2M4.8 7.5L3 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M12 8v4.3l3 1.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.2 7.6-8 9-4.8-1.4-8-4.5-8-9V6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8.5 12l2.4 2.4 4.6-4.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l1.8 5.7L19.5 10l-5.7 1.8L12 17.5l-1.8-5.7L4.5 10l5.7-1.3zM18.5 15l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+</svg>
+
+<div class="pv">
+  <div class="pv-top"><b>TSD Desk · UI Refresh Preview</b><span>v1.2.25 draft</span></div>
+  <div class="pv-row" id="pvScreens">
+    <button class="pv-btn active" data-go="desk">🏠 Desk</button>
+    <button class="pv-btn" data-go="drawer">☰ Sidebar</button>
+    <button class="pv-btn" data-go="settings">⚙ Settings</button>
+    <button class="pv-btn" data-go="teach">🎓 Teach</button>
+    <button class="pv-btn" data-go="lab">🧪 Tester</button>
+  </div>
+  <div class="pv-row" id="pvThemes">
+    <button class="pv-swatch active" data-theme="emerald"><i style="background:linear-gradient(135deg,#34D399,#0B3B33)"></i>Emerald Express</button>
+    <button class="pv-swatch" data-theme="midnight"><i style="background:linear-gradient(135deg,#22D3EE,#141433)"></i>Midnight Blaze</button>
+    <button class="pv-swatch" data-theme="saffron"><i style="background:linear-gradient(135deg,#F59E0B,#7C2D12)"></i>Royal Saffron</button>
+  </div>
+</div>
+
+<div class="phone" id="phone" data-theme="emerald">
+  <!-- ============ DESK ============ -->
+  <div class="topbar">
+    <button class="tb-btn" onclick="openDrawer()"><svg class="ico"><use href="#i-menu"/></svg></button>
+    <div class="brand">
+      <div class="brand-logo">🚆</div>
+      <div>
+        <div class="brand-name">TSD Desk</div>
+        <div class="brand-sub">Control Room</div>
+      </div>
+      <div class="live" title="Live capture active"><span class="halo"></span><span class="core"></span></div>
+    </div>
+    <button class="tb-btn"><svg class="ico"><use href="#i-cal"/></svg><span class="dot"></span></button>
+    <button class="tb-btn"><svg class="ico"><use href="#i-search"/></svg></button>
+    <button class="tb-btn"><svg class="ico"><use href="#i-bell"/></svg><span class="badge">3</span></button>
+  </div>
+
+  <div class="tabs" id="tabs">
+    <div class="tab" style="--acc:#F59E0B" onclick="pickTab(this,'MSG_NO_FROM_TO')"><span class="ticon"><svg class="ico sm"><use href="#i-doc"/></svg></span>Msg No<span class="tcount">14</span></div>
+    <div class="tab on" style="--acc:#10B981" onclick="pickTab(this,'ARR_DEP')"><span class="ticon"><svg class="ico sm"><use href="#i-train"/></svg></span>Arr/Dep<span class="tcount">32</span></div>
+    <div class="tab" style="--acc:#EF4444" onclick="pickTab(this,'DETENTION')"><span class="ticon"><svg class="ico sm"><use href="#i-warn"/></svg></span>Detention<span class="tdot"></span><span class="tcount">8</span></div>
+    <div class="tab" style="--acc:#6366F1" onclick="pickTab(this,'POSITION')"><span class="ticon"><svg class="ico sm"><use href="#i-clock"/></svg></span>Position<span class="tcount">21</span></div>
+    <div class="tab" style="--acc:#0EA5E9" onclick="pickTab(this,'MOVEMENT')"><span class="ticon"><svg class="ico sm"><use href="#i-swap"/></svg></span>Movement<span class="tcount">46</span></div>
+    <div class="tab" style="--acc:#0D9488" onclick="pickTab(this,'SHUNTING')"><span class="ticon"><svg class="ico sm"><use href="#i-sync"/></svg></span>Shunting<span class="tcount">12</span></div>
+    <div class="tab" style="--acc:#8B5CF6" onclick="pickTab(this,'TT_WRP')"><span class="ticon"><svg class="ico sm"><use href="#i-gear"/></svg></span>TT/WRP<span class="tcount">7</span></div>
+    <div class="tab" style="--acc:#EAB308" onclick="pickTab(this,'OHE_LINES')"><span class="ticon"><svg class="ico sm"><use href="#i-bolt"/></svg></span>OHE<span class="tcount">5</span></div>
+  </div>
+
+  <div class="filters" id="filters">
+    <span class="fchip on" onclick="toggleFilter(this)">All shifts</span>
+    <span class="fchip" onclick="toggleFilter(this)">Shift A</span>
+    <span class="fchip" onclick="toggleFilter(this)">Shift B</span>
+    <span class="fchip" onclick="toggleFilter(this)">Shift C</span>
+    <span class="fchip" onclick="toggleFilter(this)">★ Pinned</span>
+  </div>
+
+  <div class="list" id="mainList">
+    <div class="date-h"><span class="ln"></span><b>28 DEC 2026 · MON</b><span>5 msg</span><span class="ln r"></span></div>
+
+    <div class="mcard" data-bucket="DETENTION" style="--acc:#EF4444">
+      <div class="mhead">
+        <span class="badge">Late Start</span><span class="tag">DEMU</span>
+        <span class="mtime"><svg class="ico xs"><use href="#i-clock"/></svg>14:32</span>
+      </div>
+      <div class="mtitle"><span class="id">22447</span><span class="route">AYC → DDU</span><span class="metric">Late 35 min</span></div>
+      <div class="mbody">22447 AYC-DDU DEMU late start by 35 minutes from AYC due to late arrival of pairing rake. R/Sir</div>
+      <div class="chips"><span class="hchip">Rake: 22447</span><span class="hchip">DTC: AYC</span></div>
+      <div class="mactions">
+        <button class="act"><svg class="ico sm"><use href="#i-pin"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-check"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-note"/></svg></button>
+        <span class="asep"></span>
+        <button class="act"><svg class="ico sm"><use href="#i-copy"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-share"/></svg></button>
+        <button class="act teach" onclick="goTeach('22447 AYC-DDU DEMU late start by 35 minutes from AYC due to late arrival of pairing rake. R/Sir','DETENTION')"><svg class="ico sm"><use href="#i-cap"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-more"/></svg></button>
+      </div>
+    </div>
+
+    <div class="mcard pinned" data-bucket="MOVEMENT" style="--acc:#0EA5E9">
+      <div class="mhead">
+        <span class="badge">Interchange</span><span class="tag">SF</span>
+        <span class="pinflag"><svg class="ico xs"><use href="#i-pin"/></svg>PINNED</span>
+        <span class="mtime"><svg class="ico xs"><use href="#i-clock"/></svg>13:05</span>
+      </div>
+      <div class="mtitle"><span class="id">12487</span><span class="route">JYG → NDLS</span><span class="metric">Dep 21:10</span></div>
+      <div class="mbody">12487 JYG-NDLS SF Express departed JYG at 21:10 hrs with 18 coaches. R/Sir</div>
+      <div class="mnote"><small>Note</small>Confirm coach count with SM before shift handover</div>
+      <div class="mactions">
+        <button class="act gold"><svg class="ico sm"><use href="#i-pin"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-check"/></svg></button>
+        <button class="act gold"><svg class="ico sm"><use href="#i-note"/></svg></button>
+        <span class="asep"></span>
+        <button class="act"><svg class="ico sm"><use href="#i-copy"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-share"/></svg></button>
+        <button class="act teach" onclick="goTeach('12487 JYG-NDLS SF Express departed JYG at 21:10 hrs with 18 coaches. R/Sir','MOVEMENT')"><svg class="ico sm"><use href="#i-cap"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-more"/></svg></button>
+      </div>
+    </div>
+
+    <div class="mcard" data-bucket="OHE_LINES" style="--acc:#EAB308">
+      <div class="mhead">
+        <span class="badge">OHE Charge</span><span class="tag">25 KV</span>
+        <span class="mtime"><svg class="ico xs"><use href="#i-clock"/></svg>11:48</span>
+      </div>
+      <div class="mtitle"><span class="id">TSS-BSB</span><span class="route">Yard Line 3</span><span class="metric">14:30 – 16:00</span></div>
+      <div class="mbody">OHE charging of Yard Line No. 3 at BSB completed at 16:00 hrs. 25 KV OHE charged. R/Sir</div>
+      <div class="mactions">
+        <button class="act"><svg class="ico sm"><use href="#i-pin"/></svg></button>
+        <button class="act green"><svg class="ico sm"><use href="#i-check"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-note"/></svg></button>
+        <span class="asep"></span>
+        <button class="act"><svg class="ico sm"><use href="#i-copy"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-share"/></svg></button>
+        <button class="act teach" onclick="goTeach('OHE charging of Yard Line No. 3 at BSB completed at 16:00 hrs. 25 KV OHE charged. R/Sir','OHE_LINES')"><svg class="ico sm"><use href="#i-cap"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-more"/></svg></button>
+      </div>
+    </div>
+
+    <div class="mcard" data-bucket="SHUNTING" style="--acc:#0D9488">
+      <div class="mhead">
+        <span class="badge">Placement / Line</span><span class="tag">YARD</span>
+        <span class="mtime"><svg class="ico xs"><use href="#i-clock"/></svg>10:22</span>
+      </div>
+      <div class="mtitle"><span class="id">SH-042</span><span class="route">BSB Yard</span><span class="metric">Line 4</span></div>
+      <div class="mbody">Shunting completed: 05 coaches of 22447 placed on line no. 4 at BSB yard. R/Sir</div>
+      <div class="mactions">
+        <button class="act"><svg class="ico sm"><use href="#i-pin"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-check"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-note"/></svg></button>
+        <span class="asep"></span>
+        <button class="act"><svg class="ico sm"><use href="#i-copy"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-share"/></svg></button>
+        <button class="act teach" onclick="goTeach('Shunting completed: 05 coaches of 22447 placed on line no. 4 at BSB yard. R/Sir','SHUNTING')"><svg class="ico sm"><use href="#i-cap"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-more"/></svg></button>
+      </div>
+    </div>
+
+    <div class="mcard" data-bucket="POSITION" style="--acc:#6366F1">
+      <div class="mhead">
+        <span class="badge">Daily Position</span><span class="tag">DEMU</span>
+        <span class="mtime"><svg class="ico xs"><use href="#i-clock"/></svg>08:15</span>
+      </div>
+      <div class="mtitle"><span class="id">DEMU POS</span><span class="route">AYC · DDU · DPC</span><span class="metric">28.12</span></div>
+      <div class="mbody">DEMU Position as on 28.12.2026: 22447 AYC, 22448 DDU, 22470 DPC, 74004 AYC. R/Sir</div>
+      <div class="mactions">
+        <button class="act"><svg class="ico sm"><use href="#i-pin"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-check"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-note"/></svg></button>
+        <span class="asep"></span>
+        <button class="act"><svg class="ico sm"><use href="#i-copy"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-share"/></svg></button>
+        <button class="act teach" onclick="goTeach('DEMU Position as on 28.12.2026: 22447 AYC, 22448 DDU, 22470 DPC, 74004 AYC. R/Sir','POSITION')"><svg class="ico sm"><use href="#i-cap"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-more"/></svg></button>
+      </div>
+    </div>
+
+    <div class="mcard" data-bucket="TT_WRP" style="--acc:#8B5CF6">
+      <div class="mhead">
+        <span class="badge">TT / WRP</span><span class="tag">NIGHT INSPECTION</span>
+        <span class="mtime"><svg class="ico xs"><use href="#i-clock"/></svg>22:10</span>
+      </div>
+      <div class="mtitle"><span class="id">TT-118</span><span class="route">NDLS → JYG</span><span class="metric">22:10 – 05:30</span></div>
+      <div class="mbody">Night footplate inspection of 12487 JYG-NDLS SF Express by Shri R. Kumar, DSTE/SSB from NDLS to CNB. R/Sir</div>
+      <div class="mactions">
+        <button class="act"><svg class="ico sm"><use href="#i-pin"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-check"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-note"/></svg></button>
+        <span class="asep"></span>
+        <button class="act"><svg class="ico sm"><use href="#i-copy"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-share"/></svg></button>
+        <button class="act teach" onclick="goTeach('Night footplate inspection of 12487 JYG-NDLS SF Express by Shri R. Kumar, DSTE/SSB.','TT_WRP')"><svg class="ico sm"><use href="#i-cap"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-more"/></svg></button>
+      </div>
+    </div>
+
+    <div class="mcard" data-bucket="ARR_DEP" style="--acc:#10B981">
+      <div class="mhead">
+        <span class="badge">Dep / Turnout</span><span class="tag">MEMU</span>
+        <span class="mtime"><svg class="ico xs"><use href="#i-clock"/></svg>05:45</span>
+      </div>
+      <div class="mtitle"><span class="id">22470</span><span class="route">DPC → PNBE</span><span class="metric">Dep 05:45</span></div>
+      <div class="mbody">22470 DPC-PNBE MEMU departed DPC at 05:45 hrs with 12 coaches. R/Sir</div>
+      <div class="mactions">
+        <button class="act"><svg class="ico sm"><use href="#i-pin"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-check"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-note"/></svg></button>
+        <span class="asep"></span>
+        <button class="act"><svg class="ico sm"><use href="#i-copy"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-share"/></svg></button>
+        <button class="act teach" onclick="goTeach('22470 DPC-PNBE MEMU departed DPC at 05:45 hrs with 12 coaches. R/Sir','ARR_DEP')"><svg class="ico sm"><use href="#i-cap"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-more"/></svg></button>
+      </div>
+    </div>
+
+    <div class="date-h"><span class="ln"></span><b>27 DEC 2026 · SUN</b><span>3 msg</span><span class="ln r"></span></div>
+    <div class="mcard" data-bucket="ARR_DEP" style="--acc:#10B981">
+      <div class="mhead">
+        <span class="badge">Arrival</span><span class="tag">DEMU</span>
+        <span class="mtime"><svg class="ico xs"><use href="#i-clock"/></svg>09:05</span>
+      </div>
+      <div class="mtitle"><span class="id">22448</span><span class="route">DDU → AYC</span><span class="metric">Arr 09:05</span></div>
+      <div class="mbody">22448 DDU-AYC DEMU arrived AYC at 09:05 hrs with 08 coaches. R/Sir</div>
+      <div class="mactions">
+        <button class="act"><svg class="ico sm"><use href="#i-pin"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-check"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-note"/></svg></button>
+        <span class="asep"></span>
+        <button class="act"><svg class="ico sm"><use href="#i-copy"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-share"/></svg></button>
+        <button class="act teach" onclick="goTeach('22448 DDU-AYC DEMU arrived AYC at 09:05 hrs with 08 coaches. R/Sir','ARR_DEP')"><svg class="ico sm"><use href="#i-cap"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-more"/></svg></button>
+      </div>
+    </div>
+
+    <div class="mcard" data-bucket="MSG_NO_FROM_TO" style="--acc:#F59E0B">
+      <div class="mhead">
+        <span class="badge">Official Msg</span><span class="tag">MSG NO. 118</span>
+        <span class="mtime"><svg class="ico xs"><use href="#i-clock"/></svg>18:20</span>
+      </div>
+      <div class="mtitle"><span class="id">MSG 118</span><span class="route">Control → DRM</span></div>
+      <div class="mbody">Message No. 118 dated 27.12.2026 — From: Control Room TSD/SSB, To: DRM Office Varanasi. Subject: Night pos. of coaching rakes. R/Sir</div>
+      <div class="mactions">
+        <button class="act"><svg class="ico sm"><use href="#i-pin"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-check"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-note"/></svg></button>
+        <span class="asep"></span>
+        <button class="act"><svg class="ico sm"><use href="#i-copy"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-share"/></svg></button>
+        <button class="act teach" onclick="goTeach('Message No. 118 dated 27.12.2026 From Control Room TSD/SSB To DRM Office Varanasi Subject Night pos. of coaching rakes. R/Sir','MSG_NO_FROM_TO')"><svg class="ico sm"><use href="#i-cap"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-more"/></svg></button>
+      </div>
+    </div>
+
+    <div class="mcard" data-bucket="MSG_NO_FROM_TO" style="--acc:#F59E0B">
+      <div class="mhead">
+        <span class="badge">Official Msg</span><span class="tag">MSG NO. 245</span>
+        <span class="mtime"><svg class="ico xs"><use href="#i-clock"/></svg>19:40</span>
+      </div>
+      <div class="mtitle"><span class="id">MSG 245</span><span class="route">DRM → Control</span></div>
+      <div class="mbody">Message No. 245 dated 27.12.2026 — From: DRM Office Varanasi, To: Control Room TSD/SSB. Subject: Rake induction plan for week 52.</div>
+      <div class="mactions">
+        <button class="act"><svg class="ico sm"><use href="#i-pin"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-check"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-note"/></svg></button>
+        <span class="asep"></span>
+        <button class="act"><svg class="ico sm"><use href="#i-copy"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-share"/></svg></button>
+        <button class="act teach" onclick="goTeach('Message No. 245 dated 27.12.2026 From DRM Office Varanasi To Control Room TSD/SSB','MSG_NO_FROM_TO')"><svg class="ico sm"><use href="#i-cap"/></svg></button>
+        <button class="act"><svg class="ico sm"><use href="#i-more"/></svg></button>
+      </div>
+    </div>
+  </div>
+
+  <button class="fab" onclick="toast('Paste / Add message')"><svg class="ico lg"><use href="#i-plus"/></svg></button>
+  
+  <div class="overlay" id="overlay" onclick="closeAll()"></div>
+
+  <!-- ============ SIDEBAR DRAWER ============ -->
+  <aside class="drawer" id="drawer">
+    <div class="dr-head">
+      <button class="dr-x" onclick="closeAll()"><svg class="ico sm"><use href="#i-x"/></svg></button>
+      <div class="dr-brand">
+        <div class="dr-logo">🚆</div>
+        <div>
+          <h3>TSD Desk</h3>
+          <span class="dr-live"><i></i>Live capture active</span>
+          <div class="dr-theme-tag" id="drThemeTag">EMERALD EXPRESS · CONTROL ROOM</div>
+        </div>
+      </div>
+      <div class="dr-stats">
+        <div class="stat"><b>48</b><span><i style="--sc:#34D399"></i>Today</span></div>
+        <div class="stat"><b>6</b><span><i style="--sc:#FB7185"></i>Alerts</span></div>
+        <div class="stat"><b>4</b><span><i style="--sc:#FBBF24"></i>Pinned</span></div>
+      </div>
+    </div>
+    <div class="dr-body">
+      <div class="dr-acc open">
+        <div class="dr-acc-h" onclick="toggleDrAcc(this)">
+          <span class="dr-acc-ic"><svg class="ico sm"><use href="#i-palette"/></svg></span>
+          <b>Theme</b><span class="mini">3</span>
+          <span class="dr-chev"><svg class="ico sm"><use href="#i-chev"/></svg></span>
+        </div>
+        <div class="dr-acc-body">
+          <div class="theme-card on" data-t="emerald" onclick="setTheme('emerald')">
+            <div class="sw"><i style="background:#06231F"></i><i style="background:#10B981"></i><i style="background:#FBBF24"></i></div>
+            <div><b>Emerald Express</b><small>Signature teal · dark</small></div><span class="tick">✓</span>
+          </div>
+          <div class="theme-card" data-t="midnight" onclick="setTheme('midnight')">
+            <div class="sw"><i style="background:#090920"></i><i style="background:#22D3EE"></i><i style="background:#FB923C"></i></div>
+            <div><b>Midnight Blaze</b><small>Indigo night · cyan & orange</small></div><span class="tick">✓</span>
+          </div>
+          <div class="theme-card" data-t="saffron" onclick="setTheme('saffron')">
+            <div class="sw"><i style="background:#FFF9EC;border-color:#C49A75"></i><i style="background:#B45309"></i><i style="background:#047857"></i></div>
+            <div><b>Royal Saffron</b><small>Warm ivory daylight</small></div><span class="tick">✓</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="dr-acc">
+        <div class="dr-acc-h" onclick="toggleDrAcc(this)">
+          <span class="dr-acc-ic"><svg class="ico sm"><use href="#i-font"/></svg></span>
+          <b>Font Size</b><span class="mini" id="fontPctMini">100%</span>
+          <span class="dr-chev"><svg class="ico sm"><use href="#i-chev"/></svg></span>
+        </div>
+        <div class="dr-acc-body">
+          <div class="fontctl">
+            <button onclick="setFont(-10)">A−</button>
+            <button class="pct" id="fontPct" onclick="setFont(0)">100%</button>
+            <button onclick="setFont(10)">A+</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="dr-sec">Import &amp; Scan</div>
+      <div class="dr-acc">
+        <div class="dr-acc-h" onclick="toggleDrAcc(this)">
+          <span class="dr-acc-ic"><svg class="ico sm"><use href="#i-import"/></svg></span>
+          <b>Import &amp; Scan</b><span class="mini">5</span>
+          <span class="dr-chev"><svg class="ico sm"><use href="#i-chev"/></svg></span>
+        </div>
+        <div class="dr-acc-body">
+          <div class="dr-row"><span class="ri" style="--rc:#10B981"><svg class="ico sm"><use href="#i-import"/></svg></span><b>Import WhatsApp Chat</b><span class="go"><svg class="ico xs"><use href="#i-chev"/></svg></span></div>
+          <div class="dr-row"><span class="ri" style="--rc:#0EA5E9"><svg class="ico sm"><use href="#i-camera"/></svg></span><b>Scan Photo (OCR)</b><span class="go"><svg class="ico xs"><use href="#i-chev"/></svg></span></div>
+          <div class="dr-row"><span class="ri" style="--rc:#EF4444"><svg class="ico sm"><use href="#i-pdf"/></svg></span><b>Scan PDF</b><span class="go"><svg class="ico xs"><use href="#i-chev"/></svg></span></div>
+          <div class="dr-row"><span class="ri" style="--rc:#F59E0B"><svg class="ico sm"><use href="#i-folder"/></svg></span><b>Watched Folder</b><span class="go"><svg class="ico xs"><use href="#i-chev"/></svg></span></div>
+          <div class="dr-row"><span class="ri" style="--rc:#8B5CF6"><svg class="ico sm"><use href="#i-spark"/></svg></span><b>Auto Scan</b><span class="go"><svg class="ico xs"><use href="#i-chev"/></svg></span></div>
+        </div>
+      </div>
+
+      <div class="dr-sec">Reports &amp; Backup</div>
+      <div class="dr-acc">
+        <div class="dr-acc-h" onclick="toggleDrAcc(this)">
+          <span class="dr-acc-ic"><svg class="ico sm"><use href="#i-share"/></svg></span>
+          <b>Reports &amp; Backup</b><span class="mini">5</span>
+          <span class="dr-chev"><svg class="ico sm"><use href="#i-chev"/></svg></span>
+        </div>
+        <div class="dr-acc-body">
+          <div class="dr-row"><span class="ri" style="--rc:#10B981"><svg class="ico sm"><use href="#i-share"/></svg></span><b>Share Current Tab CSV</b></div>
+          <div class="dr-row"><span class="ri" style="--rc:#0EA5E9"><svg class="ico sm"><use href="#i-doc"/></svg></span><b>Export All CSV</b></div>
+          <div class="dr-row"><span class="ri" style="--rc:#8B5CF6"><svg class="ico sm"><use href="#i-backup"/></svg></span><b>Backup JSON</b></div>
+          <div class="dr-row"><span class="ri" style="--rc:#F59E0B"><svg class="ico sm"><use href="#i-restore"/></svg></span><b>Restore Backup</b></div>
+          <div class="dr-row"><span class="ri" style="--rc:#EF4444"><svg class="ico sm"><use href="#i-trash"/></svg></span><b>Remove Duplicates</b></div>
+        </div>
+      </div>
+
+      <button class="dr-cta" onclick="showScreen('settings')"><svg class="ico sm"><use href="#i-shield"/></svg>Open Settings &amp; Tester</button>
+      <div class="dr-foot">TSD Desk Pro · v1.2.25 · Control Room Edition</div>
+    </div>
+  </aside>
+
+  <!-- ============ SETTINGS SHEET ============ -->
+  <section class="sheet" id="sheetSettings">
+    <div class="grab"></div>
+    <div class="sheet-head">
+      <div class="htile"><svg class="ico"><use href="#i-gear"/></svg></div>
+      <div><h2>Settings &amp; Tester</h2><p>8 sections · tap any card to expand</p></div>
+      <button class="xbtn" onclick="showScreen('desk')"><svg class="ico sm"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="sheet-body">
+      <div class="acc" data-acc>
+        <div class="acc-h" onclick="toggleAcc(this)">
+          <span class="acc-ic" style="--ic:#F59E0B"><svg class="ico sm"><use href="#i-bell"/></svg></span>
+          <div class="acc-t"><b>Capture &amp; Alerts</b><span>Messages ON · Critical ON · Access OK</span></div>
+          <span class="acc-chev"><svg class="ico sm"><use href="#i-chev"/></svg></span>
+        </div>
+        <div class="acc-body">
+          <div class="row" style="margin-top:10px"><div class="grow"><b class="t">New Message Alerts</b><small class="s">Notify when a new Arr/Dep, Movement, Shunting or other message arrives</small></div><div class="switch on" onclick="this.classList.toggle('on')"></div></div>
+          <div class="divider"></div>
+          <div class="row"><div class="grow"><b class="t">Critical Alerts</b><small class="s">High-priority notification for Stone Pelting, CRO, MRO</small></div><div class="switch on" onclick="this.classList.toggle('on')"></div></div>
+          <div class="divider"></div>
+          <div class="pill-row">
+            <span class="tok on"><svg class="ico xs"><use href="#i-check"/></svg>Capture OK</span>
+            <span class="tok on"><svg class="ico xs"><use href="#i-check"/></svg>Battery OK</span>
+            <span class="tok on"><svg class="ico xs"><use href="#i-check"/></svg>Photos OK</span>
+            <span class="tok on"><svg class="ico xs"><use href="#i-check"/></svg>WA Files OK</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="acc" data-acc>
+        <div class="acc-h" onclick="toggleAcc(this)">
+          <span class="acc-ic" style="--ic:#10B981"><svg class="ico sm"><use href="#i-doc"/></svg></span>
+          <div class="acc-t"><b>Target WhatsApp Chats (1)</b><span>Control Room TSD/SSB</span></div>
+          <span class="acc-chev"><svg class="ico sm"><use href="#i-chev"/></svg></span>
+        </div>
+        <div class="acc-body">
+          <div class="pill-row" style="margin-top:10px"><span class="tok on">Control Room TSD/SSB ×</span></div>
+          <div class="row" style="margin-top:8px"><input class="field" placeholder="Add chat name keyword…"><button class="btn pri" style="width:auto;padding:10px 14px">Add</button></div>
+        </div>
+      </div>
+
+      <div class="acc" data-acc>
+        <div class="acc-h" onclick="toggleAcc(this)">
+          <span class="acc-ic" style="--ic:#8B5CF6"><svg class="ico sm"><use href="#i-spark"/></svg></span>
+          <div class="acc-t"><b>Custom Keyword Rules (12)</b><span>Bucket-specific rules + Tab keyword library</span></div>
+          <span class="acc-chev"><svg class="ico sm"><use href="#i-chev"/></svg></span>
+        </div>
+        <div class="acc-body">
+          <div class="pill-row" style="margin-top:10px">
+            <span class="tok on">🚨 Detention · 4</span><span class="tok">🚆 Arr/Dep · 3</span><span class="tok">↔ Movement · 2</span><span class="tok">⚡ OHE · 3</span>
+          </div>
+          <p class="hint">Tap a bucket chip to view &amp; edit only that tab's keywords — rename, delete, add, or restore deleted.</p>
+        </div>
+      </div>
+
+      <div class="acc" data-acc onclick="showScreen('teach')">
+        <div class="acc-h">
+          <span class="acc-ic" style="--ic:#22D3EE"><svg class="ico sm"><use href="#i-cap"/></svg></span>
+          <div class="acc-t"><b>Teach TSD Desk (Self-Learning)</b><span id="teachSub">2 learned rules · 37 skipped in inbox</span></div>
+          <span class="acc-chev"><svg class="ico sm"><use href="#i-chev"/></svg></span>
+        </div>
+      </div>
+
+      <div class="acc" data-acc onclick="showScreen('lab')">
+        <div class="acc-h">
+          <span class="acc-ic" style="--ic:#10B981"><svg class="ico sm"><use href="#i-search"/></svg></span>
+          <div class="acc-t"><b>Live Classifier Tester</b><span>Paste any message · see where it routes</span></div>
+          <span class="acc-chev"><svg class="ico sm"><use href="#i-chev"/></svg></span>
+        </div>
+      </div>
+
+      <p class="hint" style="text-align:center;padding:8px 0 2px">Every section is an independent dropdown, collapsed by default.</p>
+    </div>
+  </section>
+
+  <!-- ============ TEACH SHEET ============ -->
+  <section class="sheet" id="sheetTeach">
+    <div class="grab"></div>
+    <div class="sheet-head">
+      <div class="htile"><svg class="ico"><use href="#i-cap"/></svg></div>
+      <div><h2>Teach TSD Desk</h2><p>Self-learning · teach once, auto-sort forever</p></div>
+      <button class="xbtn" onclick="showScreen('settings')"><svg class="ico sm"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="sheet-body">
+      <div class="callout">🎯 <b>Strict rule stays intact:</b> jo message aap nahi sikhaate wo kisi tab me nahi jaata — sirf Skipped Inbox me rehta hai.</div>
+
+      <div class="seg">
+        <button class="on" id="srcInbox" onclick="teachSrc(true)">Skipped Inbox (37)</button>
+        <button id="srcPaste" onclick="teachSrc(false)">Paste Message</button>
+      </div>
+
+      <div class="step"><span class="n">1</span><b>Message to teach</b></div>
+      <div class="msg-box">
+        <div class="meta"><span id="skipLabel">Skipped #1 of 37</span><button onclick="nextSkipped()">Next →</button></div>
+        <p id="teachMsgText">DRM instruction: rake 22447 ko line no. 4 par placement karni hai, sahayak loco pilot ko inform kar diya gaya hai.</p>
+      </div>
+
+      <div class="step"><span class="n">2</span><b>Pick keyword(s) or type a phrase</b></div>
+      <div class="pill-row" id="tokRow">
+        <span class="tok" onclick="this.classList.toggle('on')">DRM instruction</span>
+        <span class="tok" onclick="this.classList.toggle('on')">rake 22447</span>
+        <span class="tok" onclick="this.classList.toggle('on')">line no. 4</span>
+        <span class="tok" onclick="this.classList.toggle('on')">placement</span>
+        <span class="tok" onclick="this.classList.toggle('on')">loco pilot</span>
+      </div>
+      <input class="field" id="teachPhrase" placeholder="Exact keyword / phrase (optional)" style="margin-top:7px">
+
+      <div class="step"><span class="n">3</span><b>Choose target tab (required)</b></div>
+      <p class="hint" style="margin:0 0 6px">Koi tab pehle se select nahi hota — galti se sab messages Msg tab me jaane ka bug fix. Common words (R/Sir, hai, please…) block rahenge, aur save se pehle match-count dikhega.</p>
+      <div class="pill-row" id="bucketRow">
+        <span class="bchip" style="--bc:#F59E0B" onclick="pickBucket(this)">Msg No</span>
+        <span class="bchip" style="--bc:#10B981" onclick="pickBucket(this)">Arr/Dep</span>
+        <span class="bchip" style="--bc:#EF4444" onclick="pickBucket(this)">Detention</span>
+        <span class="bchip" style="--bc:#6366F1" onclick="pickBucket(this)">Position</span>
+        <span class="bchip" style="--bc:#0EA5E9" onclick="pickBucket(this)">Movement</span>
+        <span class="bchip" style="--bc:#0D9488" onclick="pickBucket(this)">Shunting</span>
+        <span class="bchip" style="--bc:#8B5CF6" onclick="pickBucket(this)">TT/WRP</span>
+        <span class="bchip" style="--bc:#EAB308" onclick="pickBucket(this)">OHE / Lines</span>
+      </div>
+
+      <button class="btn pri" style="margin-top:4px" onclick="saveRule()"><svg class="ico sm"><use href="#i-check"/></svg><span id="saveLabel">Pehle target tab choose karo</span></button>
+
+      <div class="step" style="margin-top:6px"><span class="n">★</span><b>Learned Rules (<span id="ruleCount">2</span>)</b></div>
+      <div id="ruleList">
+        <div class="rule-row"><span class="bp" style="background:#0D9488">Shunting</span><span class="kw">placement karni hai</span><span class="hits">3×</span><button class="del" onclick="delRule(this)"><svg class="ico xs"><use href="#i-trash"/></svg></button></div>
+        <div class="rule-row"><span class="bp" style="background:#EAB308">OHE</span><span class="kw">25 KV OHE charged</span><span class="hits">7×</span><button class="del" onclick="delRule(this)"><svg class="ico xs"><use href="#i-trash"/></svg></button></div>
+      </div>
+
+      <div class="row" style="margin-top:8px">
+        <button class="btn ghost half" onclick="toast('Re-classifying saved messages…')">↺ Re-classify saved</button>
+        <button class="btn ghost half" onclick="toast('Skipped inbox cleared')">Clear inbox</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ KEYWORD LAB SHEET ============ -->
+  <section class="sheet" id="sheetLab">
+    <div class="grab"></div>
+    <div class="sheet-head">
+      <div class="htile"><svg class="ico"><use href="#i-search"/></svg></div>
+      <div><h2>Classifier Tester</h2><p>Paste a message · check routing instantly</p></div>
+      <button class="xbtn" onclick="showScreen('settings')"><svg class="ico sm"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="sheet-body">
+      <textarea class="field" id="labText" rows="4">22447 AYC-DDU DEMU late start by 35 minutes from AYC. R/Sir</textarea>
+      <button class="btn pri" onclick="testLab()"><svg class="ico sm"><use href="#i-spark"/></svg>Test Message</button>
+      <div id="labResult">
+        <div class="result-card" style="--acc:#EF4444">
+          <div class="rh"><svg class="ico"><use href="#i-warn"/></svg><b>Detention · Late Start</b></div>
+          <div class="rb">
+            <div class="row"><span style="font-size:10.5px;color:var(--muted);font-weight:700">MATCHED KEYWORD</span><span class="kchip" style="margin-left:auto">late start</span></div>
+            <div class="row"><span style="font-size:10.5px;color:var(--muted);font-weight:700">REASON</span><span style="font-size:11px;font-weight:600;margin-left:auto">Structure + keyword rule → Detention</span></div>
+            <div class="row"><span style="font-size:10.5px;color:var(--muted);font-weight:700">PARSED ID</span><span class="kchip" style="margin-left:auto">22447</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="callout" style="margin-top:2px">No match hone par message kisi tab me add nahi hota — <b>Teach TSD Desk</b> se sikha sakte hain.</div>
+      <button class="btn ghost" onclick="showScreen('teach')"><svg class="ico sm"><use href="#i-cap"/></svg>Teach this message</button>
+    </div>
+  </section>
+
+</div>
+<div class="toast" id="toast"></div>
+<div class="notes">
+  <h4>✨ Kya-kya theek + khoobsurat kiya (v1.2.25)</h4>
+  <ul>
+    <li><i>1</i><span><b>Top bar</b> — rail-line texture + soft glow, logo tile, LIVE pill with pulse halo, glass icon buttons; order wahi <b>[Menu] [TSD Desk] [●] [Calendar] [Search] [Bell]</b>.</span></li>
+    <li><i>2</i><span><b>Tab rail</b> — 8 tabs ab colored icon-tiles + count pills; selected tab gradient + glow, unread dot. Pehle flat pills the.</span></li>
+    <li><i>3</i><span><b>Naya Filter bar</b> — Shift A/B/C, Pinned, All shifts ke working chips (pehle state tha par UI hi nahi tha — dead filter bug fix).</span></li>
+    <li><i>4</i><span><b>Tab-wise demo</b> — ab har tab sirf apne bucket ke messages dikhata hai (Msg tab me sirf official Message-No letters, Arr/Dep me arrivals/departures, etc.). Pehle preview me list static thi isliye Msg tab me sab messages dikh rahe the.</span></li>
+    <li><i>5</i><span><b>Teach safety fix</b> — target tab ab <b>required</b> (default Msg nahi), common boilerplate keyword block (R/Sir, hai, please…), save se pehle live match-count warning; learned rules structure templates ke baad chalenge taaki official docs hijack na ho. Purane learned rules list se delete kar sakte ho.</span></li>
+    <li><i>6</i><span><b>Message cards</b> — left accent rail, gradient glass card, ID in mono, metric pill, gold-note quote, pinned flag; 7 cramped icons ki jagah clean grouped toolbar.</span></li>
+    <li><i>7</i><span><b>🎓 Teach har card par</b> — Delete ko card se hata kar More menu me (accidental delete se bachaav); card par Teach action jo message ke saath Teach sheet kholta hai. (Pehle card par Teach action missing tha.)</span></li>
+    <li><i>8</i><span><b>Sidebar</b> — gradient glass header, 3 stat cards, icon-tile accordions, visual theme cards (live switch), A−/%/A+ font control, grouped Import/Reports rows.</span></li>
+    <li><i>9</i><span><b>Settings sheet</b> — gradient header tile, numbered icon accordions with subtitles + rotating chevron in soft bubble; sab collapsed by default.</span></li>
+    <li><i>10</i><span><b>Teach &amp; Tester sheets</b> — step badges 1-2-3, segmented source switch, token chips, colored tab chips, learned-rule rows with hit badges; tester me colored result card + no-match callout + Teach shortcut.</span></li>
+    <li><i>11</i><span><b>Teeno themes</b> (Emerald Express / Midnight Blaze / Royal Saffron) me same polish — Saffron light theme ke contrast bhi fix.</span></li>
+  </ul>
+</div>
+
+<script>
+  const phone = document.getElementById('phone');
+  const overlay = document.getElementById('overlay');
+  const drawer = document.getElementById('drawer');
+  const sheets = { settings: document.getElementById('sheetSettings'), teach: document.getElementById('sheetTeach'), lab: document.getElementById('sheetLab') };
+  const themeNames = { emerald: 'EMERALD EXPRESS · CONTROL ROOM', midnight: 'MIDNIGHT BLAZE · NIGHT SHIFT', saffron: 'ROYAL SAFFRON · DAYLIGHT' };
+
+  function showScreen(name) {
+    Object.entries(sheets).forEach(([k, el]) => el.classList.toggle('show', k === name));
+    const isDrawer = name === 'drawer';
+    drawer.classList.toggle('show', isDrawer);
+    overlay.classList.toggle('show', name !== 'desk');
+    if (isDrawer) overlay.style.zIndex = 35; else overlay.style.zIndex = '';
+    document.querySelectorAll('#pvScreens .pv-btn').forEach(b => b.classList.toggle('active', b.dataset.go === name));
+  }
+  function openDrawer() { showScreen('drawer'); }
+  function closeAll() { showScreen('desk'); }
+
+  function setTheme(t) {
+    phone.dataset.theme = t;
+    document.querySelectorAll('#pvThemes .pv-swatch').forEach(b => b.classList.toggle('active', b.dataset.theme === t));
+    document.querySelectorAll('.theme-card').forEach(c => c.classList.toggle('on', c.dataset.t === t));
+    document.getElementById('drThemeTag').textContent = themeNames[t];
+    toast('Theme → ' + t.charAt(0).toUpperCase() + t.slice(1));
+  }
+  document.querySelectorAll('#pvThemes .pv-swatch').forEach(b => b.onclick = () => setTheme(b.dataset.theme));
+  document.querySelectorAll('#pvScreens .pv-btn').forEach(b => b.onclick = () => showScreen(b.dataset.go));
+
+  function toggleAcc(h) { h.parentElement.classList.toggle('open'); }
+  function toggleDrAcc(h) { h.parentElement.classList.toggle('open'); }
+  function pickTab(el, bucket) {
+    document.querySelectorAll('#tabs .tab').forEach(t => t.classList.remove('on'));
+    el.classList.add('on');
+    applyTabFilter(bucket);
+  }
+  function applyTabFilter(bucket) {
+    const list = document.getElementById('mainList');
+    const kids = [...list.children];
+    let curHeader = null, headerHas = false;
+    const setHdr = (h, show) => { if (h && h.classList.contains('date-h')) h.style.display = show ? '' : 'none'; };
+    const flush = () => { setHdr(curHeader, headerHas); };
+    for (const k of kids) {
+      if (k.classList.contains('date-h')) { flush(); curHeader = k; headerHas = false; continue; }
+      const show = !bucket || k.dataset.bucket === bucket;
+      k.style.display = show ? '' : 'none';
+      if (show) headerHas = true;
+    }
+    flush();
+    let visible = 0;
+    if (bucket === 'MSG_NO_FROM_TO') {
+      // Msg tab me sirf official Message-No letters (already filtered above)
+    }
+  }
+  function toggleFilter(el) {
+    if (el.textContent.includes('Shift') || el.textContent.includes('Pinned')) {
+      if (!el.textContent.includes('All')) { el.classList.toggle('on'); document.querySelector('#filters .fchip').classList.toggle('on', !document.querySelectorAll('#filters .fchip.on').length); }
+    } else {
+      document.querySelectorAll('#filters .fchip').forEach(c => c.classList.remove('on')); el.classList.add('on');
+    }
+  }
+
+  let toastTimer;
+  function toast(msg) {
+    const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 1700);
+  }
+
+  let font = 100;
+  function setFont(d) { font = d === 0 ? 100 : Math.max(80, Math.min(140, font + d)); document.getElementById('fontPct').textContent = font + '%'; document.getElementById('fontPctMini').textContent = font + '%'; document.getElementById('fontPct').style.color = font === 100 ? '' : 'var(--primary)'; }
+
+  const skipped = [
+    'DRM instruction: rake 22447 ko line no. 4 par placement karni hai, sahayak loco pilot ko inform kar diya gaya hai.',
+    '22470 DPC ko BSB se saya 05:30 bhejne ka nirdesh hai, crew booking ho gayi hai.',
+    'SSE/TRD ko suchit kiya gaya hai ki kal subah 10 baje tak line block rahega.'
+  ];
+  let skipIdx = 0;
+  function nextSkipped() { skipIdx = (skipIdx + 1) % skipped.length; document.getElementById('teachMsgText').textContent = skipped[skipIdx]; document.getElementById('skipLabel').textContent = 'Skipped #' + (skipIdx + 1) + ' of 37'; }
+  function teachSrc(inbox) {
+    document.getElementById('srcInbox').classList.toggle('on', inbox);
+    document.getElementById('srcPaste').classList.toggle('on', !inbox);
+    document.getElementById('skipLabel').textContent = inbox ? ('Skipped #' + (skipIdx + 1) + ' of 37') : 'Pasted message';
+    document.getElementById('teachMsgText').textContent = inbox ? skipped[skipIdx] : 'Yahan paste kiya hua message dikhega…';
+  }
+  const bucketTitles = { 'Msg No': 'MSG_NO_FROM_TO', 'Arr/Dep': 'ARR_DEP', 'Detention': 'DETENTION', 'Position': 'POSITION', 'Movement': 'MOVEMENT', 'Shunting': 'SHUNTING', 'TT/WRP': 'TT_WRP', 'OHE / Lines': 'OHE_LINES' };
+  let teachBucket = '';
+  function pickBucket(el) {
+    document.querySelectorAll('#bucketRow .bchip').forEach(c => c.classList.remove('on'));
+    el.classList.add('on');
+    teachBucket = bucketTitles[el.textContent.trim()] || '';
+    document.getElementById('saveLabel').textContent = 'Save Learned Rule → ' + el.textContent.trim();
+  }
+  function goTeach(text, bucketCode) {
+    showScreen('teach');
+    document.getElementById('teachMsgText').textContent = text;
+    document.getElementById('skipLabel').textContent = 'From message card';
+    document.getElementById('srcInbox').classList.remove('on');
+    document.getElementById('srcPaste').classList.add('on');
+    const title = Object.keys(bucketTitles).find(k => bucketTitles[k] === bucketCode);
+    const chip = [...document.querySelectorAll('#bucketRow .bchip')].find(c => c.textContent.trim() === title);
+    if (chip) pickBucket(chip);
+  }
+  const weakWords = ['r/sir', 'sir', 'madam', 'please', 'kindly', 'thanks', 'hai', 'hain', 'ki', 'ka', 'ke', 'ko', 'me', 'se', 'par', 'kar', 'karo', 'diya', 'gaya', 'nahi', 'info', 'regards'];
+  function saveRule() {
+    if (!teachBucket) { toast('Pehle target tab choose karo — default koi tab nahi'); return; }
+    const x = document.querySelector('#tokRow .tok.on');
+    const phrase = document.getElementById('teachPhrase').value.trim();
+    const kw = (phrase || (x ? x.textContent : '')).trim();
+    if (kw.length < 3) { toast('Keyword select karo ya phrase likho (min 3 chars)'); return; }
+    if (weakWords.includes(kw.toLowerCase())) { toast('"' + kw + '" bahut common word hai — specific keyword chuno'); return; }
+    const colors = { MSG_NO_FROM_TO: '#F59E0B', ARR_DEP: '#10B981', DETENTION: '#EF4444', POSITION: '#6366F1', MOVEMENT: '#0EA5E9', SHUNTING: '#0D9488', TT_WRP: '#8B5CF6', OHE_LINES: '#EAB308' };
+    const title = Object.keys(bucketTitles).find(k => bucketTitles[k] === teachBucket) || 'Msg No';
+    const row = document.createElement('div');
+    row.className = 'rule-row';
+    row.innerHTML = '<span class="bp" style="background:' + colors[teachBucket] + '">' + title + '</span><span class="kw">' + kw.replace(/</g, '&lt;') + '</span><span class="hits">new</span><button class="del" onclick="delRule(this)"><svg class="ico xs"><use href="#i-trash"/></svg></button>';
+    document.getElementById('ruleList').prepend(row);
+    document.getElementById('ruleCount').textContent = document.querySelectorAll('#ruleList .rule-row').length;
+    document.getElementById('teachPhrase').value = '';
+    document.querySelectorAll('#tokRow .tok.on').forEach(t => t.classList.remove('on'));
+    toast('Learned rule saved → ' + title);
+  }
+  function delRule(btn) {
+    btn.closest('.rule-row').remove();
+    document.getElementById('ruleCount').textContent = document.querySelectorAll('#ruleList .rule-row').length;
+    toast('Learned rule deleted');
+  }
+
+  function testLab() {
+    const txt = document.getElementById('labText').value.toLowerCase();
+    const box = document.getElementById('labResult');
+    let acc = '#EF4444', title = 'Detention · Late Start', kw = 'late start', id = (txt.match(/\b\d{5}\b/) || ['—'])[0], reason = 'Structure + keyword rule → Detention';
+    if (/ohe|25\s*kv/.test(txt)) { acc = '#EAB308'; title = 'OHE / Lines · OHE Charge'; kw = 'ohe'; reason = 'Keyword rule → OHE / Lines'; }
+    else if (/shunt|placed on line|placement/.test(txt)) { acc = '#0D9488'; title = 'Shunting · Placement / Line'; kw = 'placed on line'; reason = 'Keyword rule → Shunting'; }
+    else if (/depart|arriv|left|turnout/.test(txt)) { acc = '#10B981'; title = 'Arr/Dep'; kw = 'depart'; reason = 'Keyword rule → Arr/Dep'; }
+    else if (!/late|deten|rake|train|\b\d{4,5}\b/.test(txt)) {
+      box.innerHTML = '<div class="nomatch"><b>⚠ NO KEYWORD MATCH — skipped</b>This message will NOT be added to any tab. It goes to Skipped Inbox so you can teach it from Teach TSD Desk.</div>';
+      return;
+    }
+    box.innerHTML = '<div class="result-card" style="--acc:' + acc + '"><div class="rh"><svg class="ico"><use href="#i-spark"/></svg><b>' + title + '</b></div><div class="rb"><div class="row"><span style="font-size:10.5px;color:var(--muted);font-weight:700">MATCHED KEYWORD</span><span class="kchip" style="margin-left:auto">' + kw + '</span></div><div class="row"><span style="font-size:10.5px;color:var(--muted);font-weight:700">REASON</span><span style="font-size:11px;font-weight:600;margin-left:auto">' + reason + '</span></div><div class="row"><span style="font-size:10.5px;color:var(--muted);font-weight:700">PARSED ID</span><span class="kchip" style="margin-left:auto">' + id + '</span></div></div></div>';
+  }
+  applyTabFilter('ARR_DEP');
+</script>
+
+</body>
+</html>

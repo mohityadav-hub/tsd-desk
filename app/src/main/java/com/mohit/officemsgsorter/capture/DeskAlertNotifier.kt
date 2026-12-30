@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -13,6 +14,7 @@ import androidx.core.content.ContextCompat
 import com.mohit.officemsgsorter.MainActivity
 import com.mohit.officemsgsorter.R
 import com.mohit.officemsgsorter.helpers.DeskActionHelper
+import com.mohit.officemsgsorter.helpers.DeskNotificationIds
 import com.mohit.officemsgsorter.helpers.NotificationCenter
 import com.mohit.officemsgsorter.rules.ClassificationResult
 import com.mohit.officemsgsorter.rules.MainBucket
@@ -25,9 +27,15 @@ object DeskAlertNotifier {
     const val CHANNEL_ID = "tsd_critical_alerts"
     const val NEW_MESSAGE_CHANNEL_ID = "tsd_new_messages"
     const val EXTRA_OPEN_BUCKET = "extra_open_bucket"
-    private val recentlyAlertedHashes = LinkedHashSet<String>()
+
+    private const val PREFS = "tsd_desk_prefs"
+    private const val KEY_ALERTED_HASHES = "notified_content_hashes"
+    private const val KEY_BELL_HASHES = "bell_critical_hashes"
+    private const val MAX_TRACKED_HASHES = 120
+    private val hashLock = Any()
 
     fun ensureChannel(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         if (manager.getNotificationChannel(CHANNEL_ID) == null) {
             val channel = NotificationChannel(
@@ -85,18 +93,31 @@ object DeskAlertNotifier {
             maybeNotifyCritical(context, result, contentHash, rawBody, rowId)
             return
         }
+        notifyNormalMessage(context, result, contentHash, rawBody, rowId)
+    }
+
+    private fun notifyNormalMessage(
+        context: Context,
+        result: ClassificationResult,
+        contentHash: String,
+        rawBody: String,
+        rowId: Long
+    ) {
         if (!AppPrefs.isMessageAlertsEnabled(context)) return
-        if (!markHashNotified(contentHash)) return
+        // Permission must be checked BEFORE marking the hash so granting permission later
+        // still allows this message to notify.
         if (!hasPostPermission(context)) return
+        if (!markHashNotified(context, KEY_ALERTED_HASHES, contentHash)) return
         ensureChannel(context)
 
+        val notificationId = DeskNotificationIds.normalNotificationId(rowId)
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(EXTRA_OPEN_BUCKET, result.bucket.name)
         }
         val pendingIntent = PendingIntent.getActivity(
             context,
-            (rowId.toInt() and 0xfff) + 2000,
+            DeskNotificationIds.normalContentRequestCode(rowId),
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -116,7 +137,7 @@ object DeskAlertNotifier {
         }
 
         val builder = NotificationCompat.Builder(context, NEW_MESSAGE_CHANNEL_ID)
-            .setSmallIcon(R.drawable.tsd_desk_logo)
+            .setSmallIcon(R.drawable.ic_stat_tsd)
             .setContentTitle(title)
             .setContentText(meta.ifBlank { summary })
             .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
@@ -125,10 +146,10 @@ object DeskAlertNotifier {
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
 
-        DeskActionHelper.addActions(builder, context, rowId, result.bucket.name)
+        DeskActionHelper.addActions(builder, context, rowId, result.bucket.name, notificationId)
 
         runCatching {
-            NotificationManagerCompat.from(context).notify((rowId.toInt() and 0xfff) + 2000, builder.build())
+            NotificationManagerCompat.from(context).notify(notificationId, builder.build())
         }
     }
 
@@ -139,22 +160,32 @@ object DeskAlertNotifier {
         rawBody: String,
         rowId: Long
     ) {
-        if (!AppPrefs.isCriticalAlertsEnabled(context) || !isCriticalIncident(result, rawBody)) return
-        if (!markHashNotified(contentHash)) return
+        if (!isCriticalIncident(result, rawBody)) return
+        if (!AppPrefs.isCriticalAlertsEnabled(context)) {
+            // Critical alerts turned off: fall back to the normal message alert path
+            // when message alerts are enabled.
+            notifyNormalMessage(context, result, contentHash, rawBody, rowId)
+            return
+        }
 
-        // Always record in the in-app Notification Center bell
-        NotificationCenter.recordCriticalAlert(context, result, rawBody)
+        // Always record in the in-app Notification Center bell (even without post permission).
+        if (markHashNotified(context, KEY_BELL_HASHES, contentHash)) {
+            NotificationCenter.recordCriticalAlert(context, result, rawBody)
+        }
 
+        // Check permission before marking the post hash so a later grant still notifies.
         if (!hasPostPermission(context)) return
+        if (!markHashNotified(context, KEY_ALERTED_HASHES, contentHash)) return
         ensureChannel(context)
 
+        val notificationId = DeskNotificationIds.criticalNotificationId(rowId)
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(EXTRA_OPEN_BUCKET, MainBucket.DETENTION.name)
         }
         val pendingIntent = PendingIntent.getActivity(
             context,
-            rowId.toInt(),
+            DeskNotificationIds.criticalContentRequestCode(rowId),
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -167,7 +198,7 @@ object DeskAlertNotifier {
         val summary = rawBody.lineSequence().firstOrNull { it.isNotBlank() }?.take(140) ?: meta
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.tsd_desk_logo)
+            .setSmallIcon(R.drawable.ic_stat_tsd)
             .setContentTitle("TSD Alert: $idTitle")
             .setContentText(meta.ifBlank { summary })
             .setStyle(NotificationCompat.BigTextStyle().bigText("$meta\n$summary".trim()))
@@ -176,25 +207,32 @@ object DeskAlertNotifier {
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
 
-        // Attach quick actions (Done, Pending, Pin, Open Desk)
-        DeskActionHelper.addActions(builder, context, rowId, MainBucket.DETENTION.name)
+        // Attach quick actions (Done, Pin, Open Desk)
+        DeskActionHelper.addActions(builder, context, rowId, MainBucket.DETENTION.name, notificationId)
 
         runCatching {
-            NotificationManagerCompat.from(context).notify((rowId.toInt() and 0xfff) + 2000, builder.build())
+            NotificationManagerCompat.from(context).notify(notificationId, builder.build())
         }
     }
 
-    private fun markHashNotified(contentHash: String): Boolean {
-        synchronized(recentlyAlertedHashes) {
-            if (!recentlyAlertedHashes.add(contentHash)) return false
-            if (recentlyAlertedHashes.size > 100) {
-                val iter = recentlyAlertedHashes.iterator()
-                if (iter.hasNext()) {
-                    iter.next()
-                    iter.remove()
-                }
+    /**
+     * Persisted, bounded dedup sets so process death does not re-alert or duplicate bell items.
+     */
+    private fun markHashNotified(context: Context, prefKey: String, contentHash: String): Boolean {
+        if (contentHash.isBlank()) return false
+        synchronized(hashLock) {
+            val sp = prefs(context)
+            val current = LinkedHashSet(sp.getString(prefKey, "")?.split('\n')?.filter { it.isNotBlank() } ?: emptyList())
+            if (!current.add(contentHash)) return false
+            while (current.size > MAX_TRACKED_HASHES) {
+                val oldest = current.iterator().next()
+                current.remove(oldest)
             }
+            sp.edit().putString(prefKey, current.joinToString("\n")).apply()
             return true
         }
     }
+
+    private fun prefs(context: Context): SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 }

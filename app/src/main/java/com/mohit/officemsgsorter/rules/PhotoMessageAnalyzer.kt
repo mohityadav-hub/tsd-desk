@@ -7,11 +7,14 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
 import android.util.Log
+import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.concurrent.TimeUnit
 
 data class OcrResult(
     val text: String,
@@ -26,27 +29,25 @@ object PhotoMessageAnalyzer {
         TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     }
 
-    suspend fun recognizeBitmap(bitmap: Bitmap): OcrResult {
-        val image = InputImage.fromBitmap(bitmap, 0)
-        return suspendCancellableCoroutine { cont ->
-            recognizer.process(image)
-                .addOnSuccessListener { result ->
-                    if (cont.isActive) {
-                        cont.resume(OcrResult(text = result.text.trim(), failed = false))
-                    }
-                }
-                .addOnFailureListener { err ->
-                    Log.w(TAG, "ML Kit OCR failed: ${err.message}", err)
-                    if (cont.isActive) {
-                        cont.resume(
-                            OcrResult(
-                                text = "",
-                                failed = true,
-                                errorMessage = err.message ?: "OCR unavailable"
-                            )
-                        )
-                    }
-                }
+    /**
+     * Runs ML Kit on IO via Tasks.await instead of a cancellable callback bridge: cancelling
+     * the coroutine must not abandon a native recognition task while callers still hold the
+     * bitmap. Tasks.await blocks until the native task settles, so every caller's
+     * `finally { bitmap.recycle() }` runs only after ML Kit is done with the pixels.
+     */
+    suspend fun recognizeBitmap(bitmap: Bitmap): OcrResult = withContext(Dispatchers.IO) {
+        runCatching {
+            val image = InputImage.fromBitmap(bitmap, 0)
+            val result = Tasks.await(recognizer.process(image), 25L, TimeUnit.SECONDS)
+            OcrResult(text = result.text.trim(), failed = false)
+        }.getOrElse { err ->
+            if (err is CancellationException) throw err
+            Log.w(TAG, "ML Kit OCR failed: ${err.message}", err)
+            OcrResult(
+                text = "",
+                failed = true,
+                errorMessage = err.message ?: "OCR unavailable"
+            )
         }
     }
 
@@ -83,12 +84,14 @@ object PhotoMessageAnalyzer {
                 BitmapFactory.decodeStream(it, null, opts)
             } ?: return@runCatching null
 
-            val rotation = readExifRotationDegrees(context, uri)
-            if (rotation == 0f) {
+            val orientation = readExifOrientation(context, uri)
+            val matrix = exifCorrectionMatrix(orientation, decoded.width, decoded.height)
+            if (matrix == null) {
                 decoded
             } else {
-                val matrix = Matrix().apply { postRotate(rotation) }
-                val rotated = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+                val rotated = Bitmap.createBitmap(
+                    decoded, 0, 0, decoded.width, decoded.height, matrix, true
+                )
                 if (rotated !== decoded) decoded.recycle()
                 rotated
             }
@@ -97,17 +100,39 @@ object PhotoMessageAnalyzer {
         }.getOrNull()
     }
 
-    private fun readExifRotationDegrees(context: Context, uri: Uri): Float {
+    private fun readExifOrientation(context: Context, uri: Uri): Int {
         return runCatching {
             context.contentResolver.openInputStream(uri)?.use { stream ->
-                val exif = ExifInterface(stream)
-                when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
-                    ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-                    ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-                    ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-                    else -> 0f
-                }
-            } ?: 0f
-        }.getOrDefault(0f)
+                ExifInterface(stream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            } ?: ExifInterface.ORIENTATION_NORMAL
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+    }
+
+    /** Returns the inverse EXIF transform, including FLIP / TRANSPOSE / TRANSVERSE, or null for normal. */
+    private fun exifCorrectionMatrix(orientation: Int, width: Int, height: Int): Matrix? {
+        val cx = width / 2f
+        val cy = height / 2f
+        // Matrix.post* multiplies on the left: the FIRST post* call executes first,
+        // and the LAST post* call executes last.
+        return when (orientation) {
+            ExifInterface.ORIENTATION_NORMAL, ExifInterface.ORIENTATION_UNDEFINED -> null
+            ExifInterface.ORIENTATION_ROTATE_90 -> Matrix().apply { postRotate(90f, cx, cy) }
+            ExifInterface.ORIENTATION_ROTATE_180 -> Matrix().apply { postRotate(180f, cx, cy) }
+            ExifInterface.ORIENTATION_ROTATE_270 -> Matrix().apply { postRotate(270f, cx, cy) }
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> Matrix().apply { postScale(-1f, 1f, cx, cy) }
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> Matrix().apply { postScale(1f, -1f, cx, cy) }
+            ExifInterface.ORIENTATION_TRANSPOSE -> Matrix().apply {
+                postScale(1f, -1f, cx, cy)
+                postRotate(90f, cx, cy)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> Matrix().apply {
+                postScale(-1f, 1f, cx, cy)
+                postRotate(90f, cx, cy)
+            }
+            else -> null
+        }
     }
 }

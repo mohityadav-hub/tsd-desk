@@ -1,7 +1,7 @@
 package com.mohit.officemsgsorter.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
@@ -41,232 +41,118 @@ data class BucketVisualStyle(
     val icon: ImageVector
 )
 
-private val DefaultOpsColors = TsdOpsColors(
+/** Emerald Express: signature emerald-teal livery matching the TSD Desk logo. */
+private val EmeraldExpressOps = TsdOpsColors(
     navy = Color(0xFF0B3B33),
-    navyDeep = Color(0xFF07231F),
-    navyMid = Color(0xFF145246),
-    steel = Color(0xFF0D9488),
-    pinGold = Color(0xFFF59E0B),
-    cyan = Color(0xFF2DD4BF),
-    saffron = Color(0xFFFF6B00)
+    navyDeep = Color(0xFF06231F),
+    navyMid = Color(0xFF12564A),
+    steel = Color(0xFF10B981),
+    pinGold = Color(0xFFFBBF24),
+    cyan = Color(0xFF34D399),
+    saffron = Color(0xFFFB923C)
 )
 
-private val MidnightOps = TsdOpsColors(
-    navy = Color(0xFF0A0A23),
-    navyDeep = Color(0xFF14143D),
-    navyMid = Color(0xFF1E1B4B),
+/** Midnight Blaze: deep indigo night with electric cyan & blazing orange signals. */
+private val MidnightBlazeOps = TsdOpsColors(
+    navy = Color(0xFF141433),
+    navyDeep = Color(0xFF090920),
+    navyMid = Color(0xFF252563),
     steel = Color(0xFF6366F1),
-    pinGold = Color(0xFFFDE047),
-    cyan = Color(0xFFA5B4FC),
-    saffron = Color(0xFFF472B6)
-)
-
-private val OceanOps = TsdOpsColors(
-    navy = Color(0xFF041C2C),
-    navyDeep = Color(0xFF083344),
-    navyMid = Color(0xFF0E4F6B),
-    steel = Color(0xFF0EA5E9),
-    pinGold = Color(0xFFFBBF24),
+    pinGold = Color(0xFFF97316),
     cyan = Color(0xFF22D3EE),
-    saffron = Color(0xFFFB923C)
+    saffron = Color(0xFFF43F5E)
 )
 
-private val SunsetOps = TsdOpsColors(
-    navy = Color(0xFF240A14),
-    navyDeep = Color(0xFF3B0D1C),
-    navyMid = Color(0xFF5B1A2B),
-    steel = Color(0xFFE11D48),
-    pinGold = Color(0xFFFBBF24),
-    cyan = Color(0xFFFDA4AF),
-    saffron = Color(0xFFFB923C)
+/** Royal Saffron: warm ivory daylight with saffron-maroon & signal green. */
+private val RoyalSaffronOps = TsdOpsColors(
+    navy = Color(0xFF7C2D12),
+    navyDeep = Color(0xFF4A1508),
+    navyMid = Color(0xFFB45309),
+    steel = Color(0xFFD97706),
+    pinGold = Color(0xFFFDE047),
+    cyan = Color(0xFFFDBA74),
+    saffron = Color(0xFF059669)
 )
 
-private val ForestOps = TsdOpsColors(
-    navy = Color(0xFF061F14),
-    navyDeep = Color(0xFF0B3B24),
-    navyMid = Color(0xFF14532D),
-    steel = Color(0xFF16A34A),
-    pinGold = Color(0xFFFACC15),
-    cyan = Color(0xFF86EFAC),
-    saffron = Color(0xFFFB923C)
-)
-
-private val RoyalOps = TsdOpsColors(
-    navy = Color(0xFF170B2E),
-    navyDeep = Color(0xFF28114D),
-    navyMid = Color(0xFF3B1D6E),
-    steel = Color(0xFF7C3AED),
-    pinGold = Color(0xFFFBBF24),
-    cyan = Color(0xFFC4B5FD),
-    saffron = Color(0xFFF472B6)
-)
-
-private val LightColors = lightColorScheme(
-    primary = Color(0xFF0B3B33),
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFD5F2EA),
-    onPrimaryContainer = Color(0xFF06251F),
-    secondary = Color(0xFF0D9488),
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFCCFBF1),
-    onSecondaryContainer = Color(0xFF083B35),
-    background = Color(0xFFF2F7F6),
-    onBackground = Color(0xFF0E1F1C),
-    surface = Color.White,
-    onSurface = Color(0xFF0E1F1C),
-    surfaceVariant = Color(0xFFE2ECEA),
-    onSurfaceVariant = Color(0xFF425954),
-    outlineVariant = Color(0xFFC9DCD8)
-)
-
-private val DarkColors = darkColorScheme(
-    primary = Color(0xFF5EEAD4),
-    onPrimary = Color(0xFF042620),
-    primaryContainer = Color(0xFF114B42),
+private val EmeraldExpressScheme = darkColorScheme(
+    primary = Color(0xFF34D399),
+    onPrimary = Color(0xFF04241C),
+    primaryContainer = Color(0xFF0E5E4A),
     onPrimaryContainer = Color(0xFFCCFBF1),
-    secondary = Color(0xFF2DD4BF),
-    onSecondary = Color(0xFF04221D),
-    secondaryContainer = Color(0xFF0D3D36),
-    onSecondaryContainer = Color(0xFF99F6E4),
-    background = Color(0xFF071210),
-    onBackground = Color(0xFFE2F2EE),
-    surface = Color(0xFF0E1D1A),
-    onSurface = Color(0xFFE2F2EE),
-    surfaceVariant = Color(0xFF162C28),
-    onSurfaceVariant = Color(0xFF98B9B2),
-    outlineVariant = Color(0xFF223E38)
-)
-
-private val MidnightScheme = darkColorScheme(
-    primary = Color(0xFF818CF8),
-    onPrimary = Color(0xFF1E1B4B),
-    primaryContainer = Color(0xFF312E81),
-    onPrimaryContainer = Color(0xFFE0E7FF),
-    inversePrimary = Color(0xFF3730A3),
-    secondary = Color(0xFFC4B5FD),
-    onSecondary = Color(0xFF2E1065),
-    secondaryContainer = Color(0xFF4C1D95),
-    onSecondaryContainer = Color(0xFFEDE9FE),
-    tertiary = Color(0xFFF0ABFC),
-    onTertiary = Color(0xFF4A044E),
-    tertiaryContainer = Color(0xFF701A75),
-    onTertiaryContainer = Color(0xFFFAE8FF),
-    background = Color(0xFF0A0A1F),
-    onBackground = Color(0xFFE2E2F5),
-    surface = Color(0xFF10102A),
-    onSurface = Color(0xFFE2E2F5),
-    surfaceVariant = Color(0xFF26264A),
-    onSurfaceVariant = Color(0xFFB9BBE0),
-    outline = Color(0xFF8E90B8),
-    outlineVariant = Color(0xFF43446A)
-)
-
-private val OceanScheme = darkColorScheme(
-    primary = Color(0xFF38BDF8),
-    onPrimary = Color(0xFF082F49),
-    primaryContainer = Color(0xFF0C4A6E),
-    onPrimaryContainer = Color(0xFFE0F2FE),
-    inversePrimary = Color(0xFF0284C7),
-    secondary = Color(0xFF7DD3FC),
-    onSecondary = Color(0xFF0C4A6E),
-    secondaryContainer = Color(0xFF075985),
-    onSecondaryContainer = Color(0xFFE0F2FE),
-    tertiary = Color(0xFF5EEAD4),
-    onTertiary = Color(0xFF134E4A),
+    inversePrimary = Color(0xFF10B981),
+    secondary = Color(0xFFFBBF24),
+    onSecondary = Color(0xFF2E1E02),
+    secondaryContainer = Color(0xFF4D3606),
+    onSecondaryContainer = Color(0xFFFEF3C7),
+    tertiary = Color(0xFF2DD4BF),
+    onTertiary = Color(0xFF043530),
     tertiaryContainer = Color(0xFF115E59),
     onTertiaryContainer = Color(0xFFCCFBF1),
-    background = Color(0xFF041C2C),
-    onBackground = Color(0xFFDBEAF5),
-    surface = Color(0xFF071E2F),
-    onSurface = Color(0xFFDBEAF5),
-    surfaceVariant = Color(0xFF12384D),
-    onSurfaceVariant = Color(0xFFA8C7DA),
-    outline = Color(0xFF7C9DB1),
-    outlineVariant = Color(0xFF36586B)
+    background = Color(0xFF061411),
+    onBackground = Color(0xFFE2F5EE),
+    surface = Color(0xFF0D211C),
+    onSurface = Color(0xFFE2F5EE),
+    surfaceVariant = Color(0xFF15322B),
+    onSurfaceVariant = Color(0xFF9DC6B9),
+    outline = Color(0xFF6FA698),
+    outlineVariant = Color(0xFF244D43)
 )
 
-private val SunsetScheme = darkColorScheme(
-    primary = Color(0xFFFB923C),
-    onPrimary = Color(0xFF431407),
-    primaryContainer = Color(0xFF7C2D12),
-    onPrimaryContainer = Color(0xFFFFEDD5),
-    inversePrimary = Color(0xFFEA580C),
-    secondary = Color(0xFFF472B6),
-    onSecondary = Color(0xFF500724),
-    secondaryContainer = Color(0xFF831843),
-    onSecondaryContainer = Color(0xFFFCE7F3),
-    tertiary = Color(0xFFFACC15),
-    onTertiary = Color(0xFF422006),
-    tertiaryContainer = Color(0xFF713F12),
-    onTertiaryContainer = Color(0xFFFEF9C3),
-    background = Color(0xFF1F0A10),
-    onBackground = Color(0xFFF5DFE3),
-    surface = Color(0xFF261015),
-    onSurface = Color(0xFFF5DFE3),
-    surfaceVariant = Color(0xFF44222B),
-    onSurfaceVariant = Color(0xFFE2BCC5),
-    outline = Color(0xFFB58A93),
-    outlineVariant = Color(0xFF5C3A43)
+private val MidnightBlazeScheme = darkColorScheme(
+    primary = Color(0xFF22D3EE),
+    onPrimary = Color(0xFF062330),
+    primaryContainer = Color(0xFF0E4C68),
+    onPrimaryContainer = Color(0xFFCFFAFE),
+    inversePrimary = Color(0xFF0891B2),
+    secondary = Color(0xFFFB923C),
+    onSecondary = Color(0xFF341405),
+    secondaryContainer = Color(0xFF5A2709),
+    onSecondaryContainer = Color(0xFFFFEDD5),
+    tertiary = Color(0xFFA78BFA),
+    onTertiary = Color(0xFF22154A),
+    tertiaryContainer = Color(0xFF3B2A7A),
+    onTertiaryContainer = Color(0xFFEDE9FE),
+    background = Color(0xFF0A0A1F),
+    onBackground = Color(0xFFE8E8FA),
+    surface = Color(0xFF12122E),
+    onSurface = Color(0xFFE8E8FA),
+    surfaceVariant = Color(0xFF22224A),
+    onSurfaceVariant = Color(0xFFB3B3DA),
+    outline = Color(0xFF8484B8),
+    outlineVariant = Color(0xFF3A3A6B)
 )
 
-private val ForestScheme = darkColorScheme(
-    primary = Color(0xFF4ADE80),
-    onPrimary = Color(0xFF052E16),
-    primaryContainer = Color(0xFF14532D),
-    onPrimaryContainer = Color(0xFFDCFCE7),
-    inversePrimary = Color(0xFF16A34A),
-    secondary = Color(0xFF86EFAC),
-    onSecondary = Color(0xFF14532D),
-    secondaryContainer = Color(0xFF166534),
-    onSecondaryContainer = Color(0xFFDCFCE7),
-    tertiary = Color(0xFFFDE047),
-    onTertiary = Color(0xFF422006),
-    tertiaryContainer = Color(0xFF713F12),
-    onTertiaryContainer = Color(0xFFFEF9C3),
-    background = Color(0xFF061A10),
-    onBackground = Color(0xFFD9F2E0),
-    surface = Color(0xFF0A2116),
-    onSurface = Color(0xFFD9F2E0),
-    surfaceVariant = Color(0xFF1B3D2B),
-    onSurfaceVariant = Color(0xFFB0D6BE),
-    outline = Color(0xFF7FA98F),
-    outlineVariant = Color(0xFF3E5F4C)
-)
-
-private val RoyalScheme = darkColorScheme(
-    primary = Color(0xFFA78BFA),
-    onPrimary = Color(0xFF2E1065),
-    primaryContainer = Color(0xFF4C1D95),
-    onPrimaryContainer = Color(0xFFEDE9FE),
-    inversePrimary = Color(0xFF7C3AED),
-    secondary = Color(0xFFF0ABFC),
-    onSecondary = Color(0xFF4A044E),
-    secondaryContainer = Color(0xFF701A75),
-    onSecondaryContainer = Color(0xFFFAE8FF),
-    tertiary = Color(0xFFFBBF24),
-    onTertiary = Color(0xFF422006),
-    tertiaryContainer = Color(0xFF713F12),
-    onTertiaryContainer = Color(0xFFFEF9C3),
-    background = Color(0xFF160A2A),
-    onBackground = Color(0xFFEBE0F7),
-    surface = Color(0xFF1C0F33),
-    onSurface = Color(0xFFEBE0F7),
-    surfaceVariant = Color(0xFF352257),
-    onSurfaceVariant = Color(0xFFD0BCEC),
-    outline = Color(0xFF9F87BE),
-    outlineVariant = Color(0xFF533D70)
+private val RoyalSaffronScheme = lightColorScheme(
+    primary = Color(0xFF9A3412),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFFED7AA),
+    onPrimaryContainer = Color(0xFF5C1A06),
+    inversePrimary = Color(0xFFFDBA74),
+    secondary = Color(0xFF047857),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFA7F3D0),
+    onSecondaryContainer = Color(0xFF053E2B),
+    tertiary = Color(0xFFB45309),
+    onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFFEF08A),
+    onTertiaryContainer = Color(0xFF713F12),
+    background = Color(0xFFFFFBEB),
+    onBackground = Color(0xFF2B1A0E),
+    surface = Color(0xFFFFFDF5),
+    onSurface = Color(0xFF2B1A0E),
+    surfaceVariant = Color(0xFFF8E7CC),
+    onSurfaceVariant = Color(0xFF6E4A32),
+    outline = Color(0xFFC49A75),
+    outlineVariant = Color(0xFFEBD5B8)
 )
 
 val LocalTsdDarkTheme = compositionLocalOf { false }
-val LocalTsdOpsColors = compositionLocalOf { DefaultOpsColors }
+val LocalTsdOpsColors = compositionLocalOf { EmeraldExpressOps }
 
 fun opsColorsFor(mode: ThemeMode): TsdOpsColors = when (mode) {
-    ThemeMode.MIDNIGHT -> MidnightOps
-    ThemeMode.OCEAN -> OceanOps
-    ThemeMode.SUNSET -> SunsetOps
-    ThemeMode.FOREST -> ForestOps
-    ThemeMode.ROYAL -> RoyalOps
-    else -> DefaultOpsColors
+    ThemeMode.EMERALD_EXPRESS -> EmeraldExpressOps
+    ThemeMode.MIDNIGHT_BLAZE -> MidnightBlazeOps
+    ThemeMode.ROYAL_SAFRON -> RoyalSaffronOps
 }
 
 @Composable
@@ -328,6 +214,12 @@ fun bucketStyle(
         badgeFg = Color(if (darkTheme) 0xFFFCD34D else 0xFF92400E),
         icon = Icons.Rounded.Description
     )
+    MainBucket.OHE_LINES -> BucketVisualStyle(
+        accent = Color(0xFFEAB308),
+        badgeBg = Color(if (darkTheme) 0xFF3B3006 else 0xFFFEF9C3),
+        badgeFg = Color(if (darkTheme) 0xFFFDE047 else 0xFF854D0E),
+        icon = Icons.Rounded.Bolt
+    )
 }
 
 fun formatSubTypeLabel(subType: String): String = when (subType) {
@@ -351,30 +243,24 @@ fun formatSubTypeLabel(subType: String): String = when (subType) {
     SubTypes.POH_RAKE -> "POH Rake"
     SubTypes.TRUCK_MOVEMENT -> "Road Truck"
     SubTypes.TRIAL_RUN -> "Trial Run"
+    SubTypes.OHE_CHARGE -> "OHE Charge"
+    SubTypes.OHE_DISCHARGE -> "OHE Discharge"
+    SubTypes.H2_FILLING -> "H2 / Filling"
+    SubTypes.LEARNED_RULE -> "Learned"
     else -> subType
 }
 
 @Composable
 fun TsdDeskTheme(
-    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    themeMode: ThemeMode = ThemeMode.EMERALD_EXPRESS,
     fontScale: Float = 1.0f,
     content: @Composable () -> Unit
 ) {
-    val systemDark = isSystemInDarkTheme()
-    val dark = when (themeMode) {
-        ThemeMode.SYSTEM -> systemDark
-        ThemeMode.LIGHT -> false
-        else -> true
-    }
+    val dark = themeMode != ThemeMode.ROYAL_SAFRON
     val colors: ColorScheme = when (themeMode) {
-        ThemeMode.MIDNIGHT -> MidnightScheme
-        ThemeMode.OCEAN -> OceanScheme
-        ThemeMode.SUNSET -> SunsetScheme
-        ThemeMode.FOREST -> ForestScheme
-        ThemeMode.ROYAL -> RoyalScheme
-        ThemeMode.DARK -> DarkColors
-        ThemeMode.LIGHT -> LightColors
-        ThemeMode.SYSTEM -> if (systemDark) DarkColors else LightColors
+        ThemeMode.EMERALD_EXPRESS -> EmeraldExpressScheme
+        ThemeMode.MIDNIGHT_BLAZE -> MidnightBlazeScheme
+        ThemeMode.ROYAL_SAFRON -> RoyalSaffronScheme
     }
     val ops = opsColorsFor(themeMode)
     val baseDensity = LocalDensity.current

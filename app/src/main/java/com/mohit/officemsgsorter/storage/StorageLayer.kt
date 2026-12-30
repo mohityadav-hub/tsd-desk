@@ -53,11 +53,35 @@ interface MessageDao {
     @Query("SELECT * FROM saved_messages WHERE bucket = :bucket ORDER BY id DESC")
     suspend fun getByBucketOnce(bucket: String): List<SavedMessageEntity>
 
+    @Query("SELECT * FROM saved_messages WHERE bucket = :bucket AND timestamp BETWEEN :minTs AND :maxTs ORDER BY id DESC")
+    suspend fun getByBucketInWindow(bucket: String, minTs: Long, maxTs: Long): List<SavedMessageEntity>
+
+    @Query("SELECT * FROM saved_messages WHERE contentHash = :hash LIMIT 1")
+    suspend fun getByContentHash(hash: String): SavedMessageEntity?
+
+    @Query("SELECT COUNT(*) FROM saved_messages WHERE timestamp >= :sinceMillis")
+    suspend fun countSince(sinceMillis: Long): Int
+
+    @Query("SELECT id FROM saved_messages WHERE bucket = :bucket")
+    suspend fun getIdsByBucket(bucket: String): List<Long>
+
+    @Query("SELECT * FROM saved_messages ORDER BY timestamp DESC, id DESC LIMIT 1")
+    suspend fun getLatestOnce(): SavedMessageEntity?
+
     @Query("SELECT * FROM saved_messages WHERE bucket = :bucket ORDER BY timestamp ASC, id ASC")
     fun observeByBucket(bucket: String): Flow<List<SavedMessageEntity>>
 
-    @Query("SELECT * FROM saved_messages WHERE rawMessage LIKE '%' || :query || '%' OR primaryId LIKE '%' || :query || '%' ORDER BY timestamp ASC, id ASC")
+    /**
+     * LIKE-based search. Callers must escape user input with [escapeLikeQuery] so that
+     * '%' and '_' are treated as literal characters rather than SQL wildcards.
+     * For raw unescaped user input, prefer [searchAllLiteral].
+     */
+    @Query("SELECT * FROM saved_messages WHERE rawMessage LIKE '%' || :query || '%' ESCAPE '\\' OR primaryId LIKE '%' || :query || '%' ESCAPE '\\' ORDER BY timestamp ASC, id ASC")
     fun searchAll(query: String): Flow<List<SavedMessageEntity>>
+
+    /** Case-insensitive literal substring search; no LIKE wildcards are interpreted. */
+    @Query("SELECT * FROM saved_messages WHERE instr(lower(rawMessage), lower(:query)) > 0 OR instr(lower(primaryId), lower(:query)) > 0 ORDER BY timestamp ASC, id ASC")
+    fun searchAllLiteral(query: String): Flow<List<SavedMessageEntity>>
 
     @Query("DELETE FROM saved_messages WHERE id = :id")
     suspend fun deleteById(id: Long)
@@ -92,6 +116,10 @@ abstract class AppDatabase : RoomDatabase() {
         }
     }
 }
+
+/** Escapes SQLite LIKE wildcards for use with [MessageDao.searchAll]. */
+fun escapeLikeQuery(query: String): String =
+    query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 data class RestoreSummary(
     val totalRecords: Int,

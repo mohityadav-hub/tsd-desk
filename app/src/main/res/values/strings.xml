@@ -3,5 +3,9 @@
     <string name="app_name">TSD Desk</string>
     <string name="notification_listener_label">TSD Desk Capture</string>
     <string name="widget_name">TSD Desk Summary</string>
-    <string name="widget_description">Shows today\'s captured messages, pending items, and critical alerts.</string>
+    <string name="widget_description">Shows today\'s captured messages and critical alerts.</string>
+    <string name="widget_live">Live</string>
+    <string name="widget_today">Today</string>
+    <string name="widget_alerts">Alerts</string>
+    <string name="widget_tap_to_open">Tap to open TSD Desk</string>
 </resources>

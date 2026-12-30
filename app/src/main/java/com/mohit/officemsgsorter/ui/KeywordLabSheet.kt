@@ -8,11 +8,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -97,7 +102,10 @@ fun KeywordLabSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState
+        sheetState = sheetState,
+        modifier = Modifier.windowInsetsPadding(
+            WindowInsets.safeDrawing.only(WindowInsetsSides.Top)
+        )
     ) {
         Column(
             modifier = Modifier
@@ -171,6 +179,13 @@ fun KeywordLabSheet(
                                 )
                             }
                         }
+                    } else if (report.matches.isEmpty()) {
+                        Text(
+                            text = "NO KEYWORD MATCH — is message kisi bhi tab me add nahi hoga (skip)",
+                            color = if (com.mohit.officemsgsorter.ui.theme.LocalTsdDarkTheme.current) Color(0xFFFBBF24) else Color(0xFF92400E),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     } else {
                         report.matches.forEach { m ->
                             val style = bucketStyle(m.result.bucket, m.result.subType)
@@ -292,8 +307,13 @@ fun KeywordLabSheet(
                     Button(
                         onClick = {
                             val clean = ruleKeywordInput.trim()
-                            if (clean.length >= 2) {
+                            val exists = customRules.any {
+                                it.keyword.equals(clean, ignoreCase = true) && it.bucket == ruleBucket
+                            }
+                            if (clean.length >= 2 && !exists) {
                                 onSaveCustomRules(customRules + CustomKeywordRule(clean, ruleBucket))
+                                ruleKeywordInput = ""
+                            } else if (exists) {
                                 ruleKeywordInput = ""
                             }
                         },
@@ -370,8 +390,11 @@ fun KeywordLabSheet(
                     Button(
                         onClick = {
                             val clean = ignoreInput.trim()
-                            if (clean.length >= 2) {
+                            val exists = ignoredKeywords.any { it.equals(clean, ignoreCase = true) }
+                            if (clean.length >= 2 && !exists) {
                                 onSaveIgnoredKeywords(ignoredKeywords + clean)
+                                ignoreInput = ""
+                            } else if (exists) {
                                 ignoreInput = ""
                             }
                         },

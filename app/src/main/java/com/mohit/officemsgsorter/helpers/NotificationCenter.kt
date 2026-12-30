@@ -21,6 +21,7 @@ object NotificationCenter {
     private const val PREFS = "tsd_desk_prefs"
     private const val KEY_ITEMS = "bell_items_json"
     private const val KEY_UNREAD = "bell_unread_count"
+    private const val KEY_LAST_ID = "bell_last_id"
     private const val MAX_ITEMS = 40
     private const val MAX_UNREAD = 999
 
@@ -37,8 +38,11 @@ object NotificationCenter {
     fun refresh(context: Context) {
         synchronized(lock) {
             val sp = prefs(context)
-            _items.value = loadLocked(sp)
+            val loaded = loadLocked(sp)
+            _items.value = loaded
+            // Reconcile a stale persisted unread count with the actual number of items.
             _unreadCount.value = sp.getInt(KEY_UNREAD, 0)
+                .coerceIn(0, loaded.size.coerceAtMost(MAX_UNREAD))
         }
     }
 
@@ -100,8 +104,12 @@ object NotificationCenter {
         synchronized(lock) {
             val sp = prefs(context)
             val current = loadLocked(sp).toMutableList()
+            val nextId = maxOf(
+                sp.getLong(KEY_LAST_ID, 0L),
+                current.maxOfOrNull { it.id } ?: 0L
+            ) + 1L
             val newItem = BellNotificationItem(
-                id = System.nanoTime(),
+                id = nextId,
                 title = title,
                 body = body,
                 kind = kind,
@@ -109,7 +117,8 @@ object NotificationCenter {
             )
             current.add(0, newItem)
             val trimmed = if (current.size > MAX_ITEMS) current.take(MAX_ITEMS) else current
-            val nextUnread = (sp.getInt(KEY_UNREAD, 0) + 1).coerceAtMost(MAX_UNREAD)
+            val nextUnread = (sp.getInt(KEY_UNREAD, 0) + 1)
+                .coerceIn(0, trimmed.size.coerceAtMost(MAX_UNREAD))
 
             val arr = JSONArray()
             for (item in trimmed) {
@@ -122,7 +131,11 @@ object NotificationCenter {
                         .put("time", item.time)
                 )
             }
-            sp.edit().putString(KEY_ITEMS, arr.toString()).putInt(KEY_UNREAD, nextUnread).apply()
+            sp.edit()
+                .putString(KEY_ITEMS, arr.toString())
+                .putInt(KEY_UNREAD, nextUnread)
+                .putLong(KEY_LAST_ID, nextId)
+                .apply()
             _items.value = trimmed
             _unreadCount.value = nextUnread
         }

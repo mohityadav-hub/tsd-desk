@@ -8,9 +8,13 @@ import androidx.core.app.NotificationManagerCompat
 import com.mohit.officemsgsorter.rules.ClassificationResult
 import com.mohit.officemsgsorter.rules.CustomKeywordRule
 import com.mohit.officemsgsorter.rules.DeskHelpers
+import com.mohit.officemsgsorter.rules.LearnedRule
 import com.mohit.officemsgsorter.rules.MainBucket
+import com.mohit.officemsgsorter.rules.SkippedMessage
 import com.mohit.officemsgsorter.rules.MessageClassifier
 import com.mohit.officemsgsorter.rules.SubTypes
+import com.mohit.officemsgsorter.rules.TabKeywordEdits
+import org.json.JSONArray
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
@@ -20,14 +24,9 @@ import java.security.MessageDigest
 import java.util.Locale
 
 enum class ThemeMode(val label: String) {
-    SYSTEM("Auto"),
-    LIGHT("Light"),
-    DARK("Dark"),
-    MIDNIGHT("Midnight"),
-    OCEAN("Ocean"),
-    SUNSET("Sunset"),
-    FOREST("Forest"),
-    ROYAL("Royal")
+    EMERALD_EXPRESS("Emerald Express"),
+    MIDNIGHT_BLAZE("Midnight Blaze"),
+    ROYAL_SAFRON("Royal Saffron")
 }
 
 object AppPrefs {
@@ -51,13 +50,18 @@ object AppPrefs {
     private const val KEY_AUTO_SCAN_PERMISSION_ASKED = "auto_scan_permission_asked"
     private const val KEY_GROUP_KEYWORD = "target_group_keyword"
     private const val KEY_IGNORED_KEYWORDS = "ignored_noise_keywords"
+    private const val KEY_TAB_KEYWORD_EDITS = "tab_keyword_edits_json"
+    private const val KEY_LEARNED_RULES = "learned_rules_json"
+    private const val KEY_SKIPPED_INBOX = "skipped_inbox_json"
+    private const val MAX_SKIPPED_INBOX = 200
+    private val prefsLock = Any()
 
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     fun getThemeMode(context: Context): ThemeMode {
-        val raw = prefs(context).getString(KEY_THEME_MODE, ThemeMode.SYSTEM.name)
-        return ThemeMode.entries.firstOrNull { it.name == raw } ?: ThemeMode.SYSTEM
+        val raw = prefs(context).getString(KEY_THEME_MODE, ThemeMode.EMERALD_EXPRESS.name)
+        return ThemeMode.entries.firstOrNull { it.name == raw } ?: ThemeMode.EMERALD_EXPRESS
     }
 
     fun setThemeMode(context: Context, mode: ThemeMode) {
@@ -77,22 +81,34 @@ object AppPrefs {
 
     fun setPinnedIds(context: Context, ids: Set<Long>) = writeLongSet(context, KEY_PINNED_IDS, ids)
 
-    fun togglePinnedId(context: Context, id: Long): Set<Long> {
+    fun togglePinnedId(context: Context, id: Long): Set<Long> = synchronized(prefsLock) {
         val next = getPinnedIds(context).toMutableSet()
         if (!next.add(id)) next.remove(id)
         setPinnedIds(context, next)
-        return next
+        next
+    }
+
+    fun markPinnedId(context: Context, id: Long): Set<Long> = synchronized(prefsLock) {
+        val next = getPinnedIds(context).toMutableSet()
+        if (next.add(id)) setPinnedIds(context, next)
+        next
     }
 
     fun getDoneIds(context: Context): Set<Long> = readLongSet(context, KEY_DONE_IDS)
 
     fun setDoneIds(context: Context, ids: Set<Long>) = writeLongSet(context, KEY_DONE_IDS, ids)
 
-    fun toggleDoneId(context: Context, id: Long): Set<Long> {
+    fun toggleDoneId(context: Context, id: Long): Set<Long> = synchronized(prefsLock) {
         val next = getDoneIds(context).toMutableSet()
         if (!next.add(id)) next.remove(id)
         setDoneIds(context, next)
-        return next
+        next
+    }
+
+    fun markDoneId(context: Context, id: Long): Set<Long> = synchronized(prefsLock) {
+        val next = getDoneIds(context).toMutableSet()
+        if (next.add(id)) setDoneIds(context, next)
+        next
     }
 
     private fun readLongSet(context: Context, key: String): Set<Long> {
@@ -122,12 +138,12 @@ object AppPrefs {
         }.getOrDefault(emptyMap())
     }
 
-    fun setRemark(context: Context, id: Long, remark: String): Map<Long, String> {
+    fun setRemark(context: Context, id: Long, remark: String): Map<Long, String> = synchronized(prefsLock) {
         val next = getRemarks(context).toMutableMap()
         val trimmed = remark.trim()
         if (trimmed.isEmpty()) next.remove(id) else next[id] = trimmed
         setRemarksMap(context, next)
-        return next
+        next
     }
 
     fun setRemarksMap(context: Context, map: Map<Long, String>) {
@@ -161,7 +177,8 @@ object AppPrefs {
     fun saveCustomRules(context: Context, rules: List<CustomKeywordRule>) {
         val serialized = DeskHelpers.serializeCustomKeywordRules(rules)
         prefs(context).edit().putString(KEY_CUSTOM_RULES, serialized).apply()
-        MessageClassifier.customKeywordRules = rules
+        // Use the sanitized persisted form so live classification matches post-restart behavior.
+        MessageClassifier.customKeywordRules = getCustomRules(context)
     }
 
     fun getLastSeenBucketTimes(context: Context): Map<String, Long> {
@@ -178,14 +195,14 @@ object AppPrefs {
         }.getOrDefault(emptyMap())
     }
 
-    fun markBucketSeen(context: Context, bucket: MainBucket, timestampMillis: Long = System.currentTimeMillis()): Map<String, Long> {
+    fun markBucketSeen(context: Context, bucket: MainBucket, timestampMillis: Long = System.currentTimeMillis()): Map<String, Long> = synchronized(prefsLock) {
         val map = getLastSeenBucketTimes(context).toMutableMap()
         val prev = map[bucket.name] ?: 0L
         map[bucket.name] = maxOf(prev, timestampMillis)
         val obj = JSONObject()
         map.forEach { (k, v) -> obj.put(k, v) }
         prefs(context).edit().putString(KEY_LAST_SEEN_JSON, obj.toString()).apply()
-        return map
+        map
     }
 
     fun getWatchedFolderUri(context: Context): String? =
@@ -198,17 +215,37 @@ object AppPrefs {
         }.apply()
     }
 
-    fun isDocKeyScanned(context: Context, key: String): Boolean {
-        return prefs(context).getStringSet(KEY_SCANNED_DOC_KEYS, emptySet())?.contains(key) == true
+    private const val KEY_SCANNED_DOC_KEYS_ORDERED = "scanned_doc_keys_ordered"
+
+    private fun readOrderedDocKeysLocked(context: Context): MutableList<String> {
+        val sp = prefs(context)
+        val raw = sp.getString(KEY_SCANNED_DOC_KEYS_ORDERED, null)
+        if (!raw.isNullOrBlank()) {
+            return runCatching {
+                val arr = JSONArray(raw)
+                (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }.toMutableList()
+            }.getOrElse { mutableListOf() }
+        }
+        // One-time fallback to legacy unordered string-set
+        return sp.getStringSet(KEY_SCANNED_DOC_KEYS, emptySet())
+            ?.filter { it.isNotBlank() }
+            ?.toMutableList()
+            ?: mutableListOf()
     }
 
-    fun markDocKeyScanned(context: Context, key: String) {
-        val current = prefs(context).getStringSet(KEY_SCANNED_DOC_KEYS, emptySet())?.toMutableList() ?: mutableListOf()
-        if (!current.contains(key)) {
-            current.add(key)
-            val trimmed = if (current.size > 400) current.takeLast(400) else current
-            prefs(context).edit().putStringSet(KEY_SCANNED_DOC_KEYS, trimmed.toSet()).apply()
-        }
+    fun isDocKeyScanned(context: Context, key: String): Boolean = synchronized(prefsLock) {
+        readOrderedDocKeysLocked(context).contains(key)
+    }
+
+    fun markDocKeyScanned(context: Context, key: String) = synchronized(prefsLock) {
+        val current = readOrderedDocKeysLocked(context)
+        current.remove(key)
+        current.add(key)
+        val trimmed = if (current.size > 400) current.takeLast(400) else current
+        prefs(context).edit()
+            .putString(KEY_SCANNED_DOC_KEYS_ORDERED, JSONArray(trimmed).toString())
+            .remove(KEY_SCANNED_DOC_KEYS)
+            .apply()
     }
 
     fun wasAutoScanPermissionAsked(context: Context): Boolean =
@@ -251,20 +288,143 @@ object AppPrefs {
         MessageClassifier.targetGroupKeyword = clean
     }
 
-    fun getIgnoredKeywords(context: Context): List<String> {
-        val raw = prefs(context).getString(KEY_IGNORED_KEYWORDS, "") ?: ""
-        return raw.split(',', '\n', ';')
+    fun parseIgnoredKeywords(raw: String): List<String> =
+        raw.split(',', '\n', ';')
             .map { it.trim() }
             .filter { it.length >= 2 }
             .distinctBy { it.lowercase(Locale.ROOT) }
+
+    fun getIgnoredKeywords(context: Context): List<String> {
+        val raw = prefs(context).getString(KEY_IGNORED_KEYWORDS, "") ?: ""
+        return parseIgnoredKeywords(raw)
     }
 
     fun saveIgnoredKeywords(context: Context, keywords: List<String>) {
-        val clean = keywords.map { it.trim() }
-            .filter { it.length >= 2 }
-            .distinctBy { it.lowercase(Locale.ROOT) }
+        val clean = parseIgnoredKeywords(keywords.joinToString("\n"))
         prefs(context).edit().putString(KEY_IGNORED_KEYWORDS, clean.joinToString("\n")).apply()
         MessageClassifier.ignoredKeywords = clean
+    }
+
+    fun getTabKeywordEdits(context: Context): TabKeywordEdits {
+        val raw = prefs(context).getString(KEY_TAB_KEYWORD_EDITS, "") ?: return TabKeywordEdits()
+        if (raw.isBlank()) return TabKeywordEdits()
+        return runCatching {
+            val obj = JSONObject(raw)
+            fun readMap(key: String): Map<String, List<String>> {
+                val sub = obj.optJSONObject(key) ?: return emptyMap()
+                return sub.keys().asSequence().associate { bucket ->
+                    val arr = sub.optJSONArray(bucket)
+                    bucket to (0 until (arr?.length() ?: 0)).mapNotNull { arr?.optString(it) }
+                        .map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                }
+            }
+            TabKeywordEdits(removed = readMap("removed"), added = readMap("added"))
+        }.getOrDefault(TabKeywordEdits())
+    }
+
+    fun saveTabKeywordEdits(context: Context, edits: TabKeywordEdits) {
+        runCatching {
+            val root = JSONObject()
+            fun writeMap(key: String, map: Map<String, List<String>>) {
+                val sub = JSONObject()
+                map.filter { it.value.isNotEmpty() }.forEach { (bucket, list) ->
+                    sub.put(bucket, JSONArray(list.distinct()))
+                }
+                root.put(key, sub)
+            }
+            writeMap("removed", edits.removed)
+            writeMap("added", edits.added)
+            prefs(context).edit().putString(KEY_TAB_KEYWORD_EDITS, root.toString()).apply()
+            MessageClassifier.tabAddedKeywords = edits.added
+            MessageClassifier.tabRemovedKeywords = edits.removed
+        }
+    }
+
+    fun getLearnedRules(context: Context): List<LearnedRule> {
+        val raw = prefs(context).getString(KEY_LEARNED_RULES, "") ?: ""
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val obj = arr.optJSONObject(i) ?: return@mapNotNull null
+                val kw = obj.optString("keyword").trim()
+                val bucket = MainBucket.entries.firstOrNull { it.name == obj.optString("bucket") }
+                // Self-heal: drop boilerplate learned rules saved by older versions.
+                if (kw.length < 2 || bucket == null || MessageClassifier.isWeakLearnedKeyword(kw)) null else LearnedRule(
+                    keyword = kw,
+                    bucket = bucket,
+                    hits = obj.optInt("hits", 0),
+                    createdAt = obj.optLong("createdAt", 0L)
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveLearnedRules(context: Context, rules: List<LearnedRule>) {
+        runCatching {
+            val arr = JSONArray()
+            rules.filter { it.keyword.length >= 2 && !MessageClassifier.isWeakLearnedKeyword(it.keyword) }.forEach { r ->
+                arr.put(JSONObject().put("keyword", r.keyword).put("bucket", r.bucket.name)
+                    .put("hits", r.hits).put("createdAt", r.createdAt))
+            }
+            prefs(context).edit().putString(KEY_LEARNED_RULES, arr.toString()).apply()
+            MessageClassifier.learnedRules = getLearnedRules(context)
+        }
+    }
+
+    fun getSkippedInbox(context: Context): List<SkippedMessage> {
+        val raw = prefs(context).getString(KEY_SKIPPED_INBOX, "") ?: ""
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val obj = arr.optJSONObject(i) ?: return@mapNotNull null
+                val text = obj.optString("text").trim()
+                if (text.length < 4) null else SkippedMessage(text, obj.optLong("ts", 0L))
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveSkippedInbox(context: Context, items: List<SkippedMessage>) {
+        runCatching {
+            val arr = JSONArray()
+            items.take(MAX_SKIPPED_INBOX).forEach { m ->
+                arr.put(JSONObject().put("text", m.text.take(3000)).put("ts", m.timestampMillis))
+            }
+            prefs(context).edit().putString(KEY_SKIPPED_INBOX, arr.toString()).apply()
+        }
+    }
+
+    fun recordSkippedMessage(context: Context, text: String, timestampMillis: Long = System.currentTimeMillis()) = synchronized(prefsLock) {
+        val clean = text.trim()
+        if (clean.length < 4) return
+        val existing = getSkippedInbox(context)
+        if (existing.any { it.text.equals(clean, ignoreCase = true) }) return
+        saveSkippedInbox(context, listOf(SkippedMessage(clean, timestampMillis)) + existing)
+    }
+
+    fun recordSkippedMessagesBatch(context: Context, items: List<SkippedMessage>) = synchronized(prefsLock) {
+        if (items.isEmpty()) return
+        val existing = getSkippedInbox(context)
+        val seen = existing.map { it.text.lowercase(Locale.ROOT) }.toMutableSet()
+        val fresh = mutableListOf<SkippedMessage>()
+        for (item in items.asReversed()) {
+            val clean = item.text.trim()
+            if (clean.length < 4) continue
+            val key = clean.lowercase(Locale.ROOT)
+            if (seen.add(key)) fresh.add(SkippedMessage(clean, item.timestampMillis))
+        }
+        if (fresh.isNotEmpty()) {
+            saveSkippedInbox(context, fresh + existing)
+        }
+    }
+
+    fun removeSkippedMessage(context: Context, text: String) = synchronized(prefsLock) {
+        saveSkippedInbox(context, getSkippedInbox(context).filterNot { it.text.equals(text, ignoreCase = true) })
+    }
+
+    fun clearSkippedInbox(context: Context) = synchronized(prefsLock) {
+        prefs(context).edit().remove(KEY_SKIPPED_INBOX).apply()
     }
 
     fun syncClassifierKeyword(context: Context): String {
@@ -272,6 +432,10 @@ object AppPrefs {
         MessageClassifier.targetGroupKeyword = kw
         MessageClassifier.customKeywordRules = getCustomRules(context)
         MessageClassifier.ignoredKeywords = getIgnoredKeywords(context)
+        MessageClassifier.learnedRules = getLearnedRules(context)
+        val tabEdits = getTabKeywordEdits(context)
+        MessageClassifier.tabAddedKeywords = tabEdits.added
+        MessageClassifier.tabRemovedKeywords = tabEdits.removed
         return kw
     }
 
@@ -309,6 +473,19 @@ object AppPrefs {
             if (file.exists()) file.delete()
         }
     }
+
+    fun movePhotoForHash(context: Context, oldHash: String, newHash: String) {
+        if (oldHash == newHash || oldHash.isBlank() || newHash.isBlank()) return
+        runCatching {
+            val oldFile = getPhotoFileForHash(context, oldHash)
+            if (!oldFile.exists()) return
+            val newFile = getPhotoFileForHash(context, newHash)
+            if (!oldFile.renameTo(newFile)) {
+                oldFile.copyTo(newFile, overwrite = true)
+                oldFile.delete()
+            }
+        }
+    }
 }
 
 private val nonSenderPrefixes = setOf(
@@ -332,17 +509,22 @@ private val updateOrFinalRegex = Regex(
     RegexOption.IGNORE_CASE
 )
 
-private val dbWriteMutex = Mutex()
+/** Shared write lock for DB + metadata mutations (upsert, dedup, reclassify, restore, backup snapshot). */
+internal val dbWriteMutex = Mutex()
+
+/** Deterministic SHA-256 over the bucket and normalized body; must be recomputed on any bucket/body change. */
+fun computeContentHash(bucketName: String, rawBody: String): String {
+    val normalized = normalizeBodyForDedup(rawBody)
+    return MessageDigest.getInstance("SHA-256")
+        .digest("$bucketName|$normalized".toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }
+}
 
 fun ClassificationResult.toSavedEntity(
     groupTitle: String,
     rawBody: String,
     timestampMillis: Long = System.currentTimeMillis()
 ): SavedMessageEntity {
-    val normalized = normalizeBodyForDedup(rawBody)
-    val digest = MessageDigest.getInstance("SHA-256")
-        .digest("$bucket|$normalized".toByteArray(Charsets.UTF_8))
-        .joinToString("") { "%02x".format(it) }
     return SavedMessageEntity(
         id = 0L,
         bucket = bucket.name,
@@ -353,7 +535,7 @@ fun ClassificationResult.toSavedEntity(
         extraTag = extraTag,
         groupName = groupTitle,
         rawMessage = rawBody.trim(),
-        contentHash = digest,
+        contentHash = computeContentHash(bucket.name, rawBody),
         timestamp = timestampMillis
     )
 }
@@ -363,7 +545,7 @@ fun stripLeadingSenderPrefix(rawBody: String): String {
     if (lines.isEmpty()) return rawBody.trim()
     val first = lines.first()
     val colonIdx = first.indexOf(':')
-    if (colonIdx in 1..40) {
+    if (colonIdx in 1..120) {
         val prefix = first.substring(0, colonIdx).trim().lowercase(Locale.ROOT)
         if (prefix !in nonSenderPrefixes && !prefix.any { it.isDigit() }) {
             val restFirst = first.substring(colonIdx + 1).trim()
@@ -391,6 +573,29 @@ private fun hasConcretePrimaryId(id: String): Boolean {
     return id.isNotBlank() && id !in genericPrimaryIds
 }
 
+/**
+ * True only when [incoming] is an explicit correction/revision of [existing],
+ * not merely a similar official message. Two distinct concrete primary IDs are
+ * never treated as the same message.
+ */
+private fun isExplicitCorrectionOf(
+    existing: SavedMessageEntity,
+    incoming: SavedMessageEntity,
+    similarity: Double
+): Boolean {
+    if (!updateOrFinalRegex.containsMatchIn(incoming.rawMessage) || similarity < 0.65) return false
+    val existingConcrete = hasConcretePrimaryId(existing.primaryId)
+    val incomingConcrete = hasConcretePrimaryId(incoming.primaryId)
+    if (existingConcrete && incomingConcrete &&
+        !existing.primaryId.equals(incoming.primaryId, ignoreCase = true)
+    ) {
+        return false
+    }
+    val sameConcreteId = existingConcrete && incomingConcrete &&
+        existing.primaryId.equals(incoming.primaryId, ignoreCase = true)
+    return similarity >= 0.82 || sameConcreteId
+}
+
 private fun isSameOrEditedMessage(existing: SavedMessageEntity, incoming: SavedMessageEntity): Boolean {
     if (existing.contentHash == incoming.contentHash) return true
     if (existing.bucket != incoming.bucket) return false
@@ -399,25 +604,24 @@ private fun isSameOrEditedMessage(existing: SavedMessageEntity, incoming: SavedM
     val na = normalizeBodyForDedup(existing.rawMessage)
     val nb = normalizeBodyForDedup(incoming.rawMessage)
     if (na == nb) return true
-    val sim = tokenSimilarity(na, nb)
-    if (sim >= 0.88) return true
-    if (hasConcretePrimaryId(incoming.primaryId) &&
-        incoming.primaryId.equals(existing.primaryId, ignoreCase = true) &&
-        (updateOrFinalRegex.containsMatchIn(incoming.rawMessage) || sim >= 0.65)
-    ) {
-        return true
-    }
-    return false
+    return isExplicitCorrectionOf(existing, incoming, tokenSimilarity(na, nb))
 }
 
 suspend fun upsertSmart(dao: MessageDao, entity: SavedMessageEntity): Long = dbWriteMutex.withLock {
-    val candidates = dao.getByBucketOnce(entity.bucket)
+    val windowMs = 18L * 60L * 60L * 1000L
+    val candidates = dao.getByBucketInWindow(
+        entity.bucket,
+        (entity.timestamp - windowMs).coerceAtLeast(0L),
+        entity.timestamp + windowMs
+    )
     val match = candidates.firstOrNull { isSameOrEditedMessage(it, entity) }
+        ?: dao.getByContentHash(entity.contentHash)
     if (match != null) {
-        val incomingLooksUpdated =
-            updateOrFinalRegex.containsMatchIn(entity.rawMessage) ||
-                entity.rawMessage.length > match.rawMessage.length + 12
-        if (incomingLooksUpdated && entity.rawMessage != match.rawMessage) {
+        // Only an explicit correction marker (never raw length alone) may overwrite a match.
+        val hasCorrectionMarker = updateOrFinalRegex.containsMatchIn(entity.rawMessage)
+        val existingHashOwner = dao.getByContentHash(entity.contentHash)
+        val hashTakenByOther = existingHashOwner != null && existingHashOwner.id != match.id
+        if (hasCorrectionMarker && entity.rawMessage != match.rawMessage && !hashTakenByOther) {
             dao.update(
                 match.copy(
                     subType = entity.subType,
@@ -436,30 +640,106 @@ suspend fun upsertSmart(dao: MessageDao, entity: SavedMessageEntity): Long = dbW
     dao.insertIfNew(entity)
 }
 
-suspend fun deduplicateExistingMessages(dao: MessageDao): Int = dbWriteMutex.withLock {
+/** Legacy overload; callers able to pass [context] should use the Context overload to clear metadata. */
+suspend fun deduplicateExistingMessages(dao: MessageDao): Int =
+    deduplicateExistingMessagesInternal(dao, null, null)
+
+/** Deletes duplicates, migrates metadata/photos to keepers, and removes orphaned photos. */
+suspend fun deduplicateExistingMessages(
+    dao: MessageDao,
+    context: Context,
+    onEvictPhoto: ((String) -> Unit)? = null
+): Int = deduplicateExistingMessagesInternal(dao, context, onEvictPhoto)
+
+private suspend fun deduplicateExistingMessagesInternal(
+    dao: MessageDao,
+    context: Context?,
+    onEvictPhoto: ((String) -> Unit)?
+): Int = dbWriteMutex.withLock {
     val all = dao.getAllOnce().sortedByDescending { it.timestamp }
     val kept = mutableListOf<SavedMessageEntity>()
-    val toDelete = mutableListOf<Long>()
+    val toDelete = mutableListOf<Pair<SavedMessageEntity, SavedMessageEntity>>() // duplicate -> keeper
     for (msg in all) {
-        if (kept.any { isSameOrEditedMessage(it, msg) }) {
-            toDelete.add(msg.id)
+        val keeper = kept.firstOrNull { isSameOrEditedMessage(it, msg) }
+        if (keeper != null) {
+            toDelete.add(msg to keeper)
         } else {
             kept.add(msg)
         }
     }
-    for (id in toDelete) dao.deleteById(id)
+    if (context != null && toDelete.isNotEmpty()) {
+        val pinned = AppPrefs.getPinnedIds(context).toMutableSet()
+        val done = AppPrefs.getDoneIds(context).toMutableSet()
+        val remarks = AppPrefs.getRemarks(context).toMutableMap()
+        val keptHashes = kept.map { it.contentHash }.toSet()
+        for ((dup, keeper) in toDelete) {
+            if (pinned.remove(dup.id)) pinned.add(keeper.id)
+            if (done.remove(dup.id)) done.add(keeper.id)
+            val dupRemark = remarks.remove(dup.id)
+            if (!dupRemark.isNullOrBlank() && remarks[keeper.id].isNullOrBlank()) {
+                remarks[keeper.id] = dupRemark
+            }
+            if (dup.contentHash != keeper.contentHash && dup.contentHash !in keptHashes) {
+                val keeperPhoto = AppPrefs.getPhotoFileForHash(context, keeper.contentHash)
+                if (!keeperPhoto.exists() && AppPrefs.getPhotoFileForHash(context, dup.contentHash).exists()) {
+                    AppPrefs.movePhotoForHash(context, dup.contentHash, keeper.contentHash)
+                } else {
+                    AppPrefs.deletePhotoForHash(context, dup.contentHash)
+                }
+                onEvictPhoto?.invoke(dup.contentHash)
+            }
+        }
+        AppPrefs.setPinnedIds(context, pinned)
+        AppPrefs.setDoneIds(context, done)
+        AppPrefs.setRemarksMap(context, remarks)
+    }
+    for ((dup, _) in toDelete) {
+        dao.deleteById(dup.id)
+    }
     toDelete.size
+}
+
+/**
+ * Safely moves a single message to [nextBucket] under [dbWriteMutex], recomputing its
+ * SHA-256 contentHash, guarding the unique index, and renaming any attached photo.
+ */
+suspend fun moveMessageToBucket(
+    dao: MessageDao,
+    context: Context,
+    msg: SavedMessageEntity,
+    nextBucket: MainBucket,
+    onEvictPhoto: ((String) -> Unit)? = null
+): Boolean = dbWriteMutex.withLock {
+    if (msg.bucket == nextBucket.name) return@withLock true
+    val newHash = computeContentHash(nextBucket.name, msg.rawMessage)
+    val collided = dao.getByContentHash(newHash)
+    if (collided != null && collided.id != msg.id) {
+        return@withLock false
+    }
+    dao.update(msg.copy(bucket = nextBucket.name, contentHash = newHash))
+    if (newHash != msg.contentHash) {
+        AppPrefs.movePhotoForHash(context, msg.contentHash, newHash)
+        onEvictPhoto?.invoke(msg.contentHash)
+    }
+    true
 }
 
 /**
  * Re-runs the current MessageClassifier (including custom & ignored keywords)
  * on all saved messages while preserving IDs, pins, done flags, remarks, photos,
- * and contentHash uniqueness.
+ * and contentHash uniqueness. Recomputes SHA-256 for the new bucket so dedup and
+ * backup matching stay valid; conflicting hashes are skipped instead of crashing
+ * the unique index.
  *
  * Returns Pair(movedCount, skippedByNoiseCount).
  */
-suspend fun reclassifyAllExistingMessages(dao: MessageDao): Pair<Int, Int> = dbWriteMutex.withLock {
+suspend fun reclassifyAllExistingMessages(
+    dao: MessageDao,
+    context: Context? = null,
+    onEvictPhoto: ((String) -> Unit)? = null
+): Pair<Int, Int> = dbWriteMutex.withLock {
     val all = dao.getAllOnce()
+    val hashOwner = all.associateBy({ it.contentHash }, { it.id }).toMutableMap()
     var updated = 0
     var ignoredMatches = 0
     for (msg in all) {
@@ -470,6 +750,14 @@ suspend fun reclassifyAllExistingMessages(dao: MessageDao): Pair<Int, Int> = dbW
         }
         val best = report.matches.firstOrNull()?.result ?: continue
         if (best.bucket.name != msg.bucket || best.subType != msg.subType) {
+            val newHash = computeContentHash(best.bucket.name, msg.rawMessage)
+            val collidedWith = hashOwner[newHash]
+            if (collidedWith != null && collidedWith != msg.id) {
+                // Another row already owns this hash; skip this move to protect the unique index.
+                continue
+            }
+            if (hashOwner[msg.contentHash] == msg.id) hashOwner.remove(msg.contentHash)
+            hashOwner[newHash] = msg.id
             dao.update(
                 msg.copy(
                     bucket = best.bucket.name,
@@ -477,9 +765,14 @@ suspend fun reclassifyAllExistingMessages(dao: MessageDao): Pair<Int, Int> = dbW
                     primaryId = best.primaryId.ifBlank { msg.primaryId },
                     routeOrLocation = best.routeOrLocation.ifBlank { msg.routeOrLocation },
                     metricOrTime = best.metricOrTime.ifBlank { msg.metricOrTime },
-                    extraTag = best.extraTag.ifBlank { msg.extraTag }
+                    extraTag = best.extraTag.ifBlank { msg.extraTag },
+                    contentHash = newHash
                 )
             )
+            if (context != null && newHash != msg.contentHash) {
+                AppPrefs.movePhotoForHash(context, msg.contentHash, newHash)
+                onEvictPhoto?.invoke(msg.contentHash)
+            }
             updated++
         }
     }

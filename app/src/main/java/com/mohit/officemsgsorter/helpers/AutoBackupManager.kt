@@ -9,6 +9,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 
 object AutoBackupManager {
@@ -20,6 +22,7 @@ object AutoBackupManager {
     private const val AUTO_BACKUP_PREFIX = "tsd_desk_auto_backup_"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val backupMutex = Mutex()
 
     fun maybeSchedule(context: Context) {
         runCatching {
@@ -28,21 +31,48 @@ object AutoBackupManager {
             val now = System.currentTimeMillis()
             val last = sp.getLong(KEY_LAST_AUTO_BACKUP, 0L)
             if (last > 0L && now - last < INTERVAL_MS) return
-            sp.edit().putLong(KEY_LAST_AUTO_BACKUP, now).apply()
 
             scope.launch {
-                runCatching {
-                    val dir = app.getExternalFilesDir("backups") ?: File(app.filesDir, "backups")
-                    if (!dir.exists()) dir.mkdirs()
-                    val file = File(dir, "$AUTO_BACKUP_PREFIX$now.json")
-                    val dao = AppDatabase.get(app).messageDao()
-                    BackupAndExportManager.writeJsonBackupToUri(app, Uri.fromFile(file), dao)
-                    rotateBackups(dir)
-                }.onFailure {
-                    fileCleanupFailed(it)
+                // Serialize concurrent backup triggers (e.g. multiple Activity onCreate calls).
+                backupMutex.withLock {
+                    val currentLast = sp.getLong(KEY_LAST_AUTO_BACKUP, 0L)
+                    if (currentLast > 0L && System.currentTimeMillis() - currentLast < INTERVAL_MS) return@withLock
+                    runCatching {
+                        val dir = app.getExternalFilesDir("backups") ?: File(app.filesDir, "backups")
+                        if (!dir.exists() && !dir.mkdirs()) error("Cannot create backup directory")
+                        val file = uniqueBackupFile(dir, System.currentTimeMillis())
+                        val tmpFile = File(dir, "${file.name}.tmp")
+                        val dao = AppDatabase.get(app).messageDao()
+                        try {
+                            BackupAndExportManager.writeJsonBackupToUri(app, Uri.fromFile(tmpFile), dao)
+                            if (!tmpFile.renameTo(file)) {
+                                tmpFile.copyTo(file, overwrite = true)
+                                tmpFile.delete()
+                            }
+                        } catch (t: Throwable) {
+                            runCatching { tmpFile.delete() }
+                            throw t
+                        }
+                        rotateBackups(dir)
+                        // Write the timestamp ONLY after the backup actually succeeded so a
+                        // failed backup does not suppress retries for 24h.
+                        sp.edit().putLong(KEY_LAST_AUTO_BACKUP, System.currentTimeMillis()).apply()
+                    }.onFailure {
+                        fileCleanupFailed(it)
+                    }
                 }
             }
         }.onFailure { Log.w(TAG, "Auto backup schedule failed", it) }
+    }
+
+    private fun uniqueBackupFile(dir: File, now: Long): File {
+        var candidate = File(dir, "$AUTO_BACKUP_PREFIX$now.json")
+        var suffix = 1
+        while (candidate.exists()) {
+            candidate = File(dir, "$AUTO_BACKUP_PREFIX${now}_$suffix.json")
+            suffix++
+        }
+        return candidate
     }
 
     private fun fileCleanupFailed(t: Throwable) {
@@ -51,10 +81,17 @@ object AutoBackupManager {
 
     private fun rotateBackups(dir: File) {
         val backups = dir.listFiles()
-            ?.filter { it.name.startsWith(AUTO_BACKUP_PREFIX) }
-            ?.sortedBy { it.lastModified() }
+            ?.filter { it.name.startsWith(AUTO_BACKUP_PREFIX) && it.name.endsWith(".json") }
+            ?.sortedBy { parseBackupTimestamp(it.name) }
             ?: return
         if (backups.size <= KEEP_BACKUPS) return
         backups.take(backups.size - KEEP_BACKUPS).forEach { runCatching { it.delete() } }
+    }
+
+    /** Sort by the timestamp encoded in the filename, not by the filesystem's lastModified(). */
+    private fun parseBackupTimestamp(name: String): Long {
+        val afterPrefix = name.removePrefix(AUTO_BACKUP_PREFIX).substringBefore('.')
+        val base = afterPrefix.substringBefore('_')
+        return base.toLongOrNull() ?: 0L
     }
 }

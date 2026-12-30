@@ -11,17 +11,14 @@ android {
 
     defaultConfig {
         applicationId = "com.mohit.officemsgsorter"
-        minSdk = 26
+        minSdk = 24
         targetSdk = 35
-        versionCode = 134
-        versionName = "1.2.14"
+        versionCode = 150
+        versionName = "1.2.30"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
-        }
-        ndk {
-            abiFilters += listOf("arm64-v8a")
         }
     }
 
@@ -29,6 +26,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            isDebuggable = false
             signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

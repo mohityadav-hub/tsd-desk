@@ -19,6 +19,7 @@ import com.mohit.officemsgsorter.storage.AppPrefs
 import com.mohit.officemsgsorter.storage.toSavedEntity
 import com.mohit.officemsgsorter.storage.upsertSmart
 import com.mohit.officemsgsorter.widget.DeskWidgetProvider
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,16 +29,49 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 class WhatsAppNotificationListener : NotificationListenerService() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private companion object {
+        const val TAG = "TSDDesk"
+        const val PREFS = "tsd_desk_prefs"
+        const val KEY_PROCESSED_KEYS = "listener_processed_notif_keys"
+        const val MAX_PROCESSED_KEYS = 200
+        val processedLock = Any()
+    }
+
+    private val exceptionHandler = CoroutineExceptionHandler { _, t ->
+        Log.w(TAG, "WhatsApp notification processing failed", t)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
+    @Volatile
+    private var serviceConnectedTime = 0L
 
     override fun onListenerConnected() {
+        serviceConnectedTime = System.currentTimeMillis()
         super.onListenerConnected()
         AppPrefs.syncClassifierKeyword(applicationContext)
         CaptureStatusNotifier.hide(applicationContext)
+        // Replay active notifications from the last 6 hours; claimProcessedKey() prevents
+        // duplicates while ensuring messages that arrived during brief OS restarts aren't lost.
+        val replayCutoff = serviceConnectedTime - (6L * 60L * 60L * 1000L)
         runCatching {
             activeNotifications?.forEach { sbn ->
+                if (sbn.postTime > 0L && sbn.postTime < replayCutoff) return@forEach
                 processStatusBarNotification(sbn)
             }
+        }.onFailure { Log.w(TAG, "Notification replay failed", it) }
+    }
+
+    private fun claimProcessedKey(sbn: StatusBarNotification): Boolean {
+        val key = "${sbn.key}|${sbn.postTime}"
+        if (key.length < 4) return true
+        synchronized(processedLock) {
+            val sp = applicationContext.getSharedPreferences(PREFS, MODE_PRIVATE)
+            val current = LinkedHashSet(sp.getString(KEY_PROCESSED_KEYS, "")?.split('\n')?.filter { it.isNotBlank() } ?: emptyList())
+            if (!current.add(key)) return false
+            while (current.size > MAX_PROCESSED_KEYS) {
+                current.remove(current.iterator().next())
+            }
+            sp.edit().putString(KEY_PROCESSED_KEYS, current.joinToString("\n")).apply()
+            return true
         }
     }
 
@@ -68,6 +102,7 @@ class WhatsAppNotificationListener : NotificationListenerService() {
         val groupTitle = if (conversationTitle.isNotEmpty()) conversationTitle else title
 
         if (!MessageClassifier.matchesTargetGroup(groupTitle)) return
+        if (!claimProcessedKey(sbn)) return
 
         val messageEntries = extractMessageEntries(extras, sbn.postTime)
         val photoBitmaps = extractPhotoBitmaps(extras, sbn.postTime)
@@ -76,131 +111,164 @@ class WhatsAppNotificationListener : NotificationListenerService() {
 
         if (messageEntries.isEmpty() && photoBitmaps.isEmpty() && photoUris.isEmpty() && pdfCandidates.isEmpty()) return
 
-        NotificationCenter.recordWhatsApp(
-            context = applicationContext,
-            group = groupTitle,
-            messages = messageEntries.map { it.first },
-            photoCount = maxOf(photoBitmaps.size, photoUris.size),
-            pdfCount = pdfCandidates.size,
-            postTime = sbn.postTime
-        )
-
         scope.launch {
-            val dao = AppDatabase.get(applicationContext).messageDao()
-            var anyInserted = false
-            var sawPhotoHint = false
-            var sawDocHint = false
-            var needsPdfRetry = false
-            var captionHint: String? = null
-            val expectedPdfNames = linkedSetOf<String>()
+            runCatching {
+                val dao = AppDatabase.get(applicationContext).messageDao()
+                var anyInserted = false
+                var anyPdfInserted = false
+                var ingestedPhotoCount = 0
+                var ingestedPdfCount = 0
+                val matchedBellTexts = mutableListOf<String>()
+                var bellRecorded = false
+                var sawPhotoHint = false
+                var sawDocHint = false
+                var needsPdfRetry = false
+                var captionHint: String? = null
+                val expectedPdfNames = linkedSetOf<String>()
 
-            for (cand in pdfCandidates) {
-                extractPdfFilenames(cand.hintText).forEach { expectedPdfNames.add(it) }
-                extractPdfFilenames(cand.uri.lastPathSegment).forEach { expectedPdfNames.add(it) }
-            }
-
-            for ((text, ts) in messageEntries) {
-                extractPdfFilenames(text).forEach { expectedPdfNames.add(it) }
-                val isPhotoPlaceholder = looksLikePhotoPlaceholder(text)
-                val isDocPlaceholder = looksLikeDocumentPlaceholder(text)
-                if (isPhotoPlaceholder || isDocPlaceholder) {
-                    if (isPhotoPlaceholder) sawPhotoHint = true
-                    if (isDocPlaceholder) sawDocHint = true
-                    val cleaned = cleanPlaceholderHint(text)
-                    if (!cleaned.isNullOrBlank()) captionHint = cleaned
-                    continue
-                }
-                // Preserve any short non-placeholder caption alongside media notifications
-                if (captionHint == null && text.length in 6..240) {
-                    captionHint = text
-                }
-                val results = MessageClassifier.classifyAll(groupTitle, text)
-                for (res in results) {
-                    val entity = res.toSavedEntity(groupTitle, text, ts)
-                    val rowId = upsertSmart(dao, entity)
-                    if (rowId > 0L) {
-                        anyInserted = true
-                        DeskAlertNotifier.notifyCapturedMessage(
+                // Record the in-app bell once with only matched messages & actually-ingested media.
+                fun recordBellOnce() {
+                    if (bellRecorded) return
+                    bellRecorded = true
+                    runCatching {
+                        NotificationCenter.recordWhatsApp(
                             context = applicationContext,
-                            result = res,
-                            contentHash = entity.contentHash,
-                            rawBody = text,
-                            rowId = rowId
+                            group = groupTitle,
+                            messages = matchedBellTexts.ifEmpty { emptyList() },
+                            photoCount = ingestedPhotoCount,
+                            pdfCount = ingestedPdfCount,
+                            postTime = sbn.postTime
                         )
+                    }.onFailure { Log.w(TAG, "Bell recording failed", it) }
+                }
+
+                for (cand in pdfCandidates) {
+                    extractPdfFilenames(cand.hintText).forEach { expectedPdfNames.add(it) }
+                    extractPdfFilenames(cand.uri.lastPathSegment).forEach { expectedPdfNames.add(it) }
+                }
+
+                for ((text, ts) in messageEntries) {
+                    extractPdfFilenames(text).forEach { expectedPdfNames.add(it) }
+                    val isPhotoPlaceholder = looksLikePhotoPlaceholder(text)
+                    val isDocPlaceholder = looksLikeDocumentPlaceholder(text)
+                    if (isPhotoPlaceholder || isDocPlaceholder) {
+                        if (isPhotoPlaceholder) sawPhotoHint = true
+                        if (isDocPlaceholder) sawDocHint = true
+                        val cleaned = cleanPlaceholderHint(text)
+                        if (!cleaned.isNullOrBlank()) captionHint = cleaned
+                        continue
+                    }
+                    // Preserve any short non-placeholder caption alongside media notifications
+                    if (captionHint == null && text.length in 6..240) {
+                        captionHint = text
+                    }
+                    val results = MessageClassifier.classifyAll(groupTitle, text)
+                    if (results.isEmpty()) {
+                        // Strict rule: unmatched messages go ONLY to the Teaching Inbox, never a tab.
+                        AppPrefs.recordSkippedMessage(applicationContext, text, ts)
+                    }
+                    for (res in results) {
+                        val entity = res.toSavedEntity(groupTitle, text, ts)
+                        val rowId = upsertSmart(dao, entity)
+                        if (rowId > 0L) {
+                            anyInserted = true
+                            if (matchedBellTexts.none { it == text }) matchedBellTexts.add(text)
+                            recordBellOnce()
+                            DeskAlertNotifier.notifyCapturedMessage(
+                                context = applicationContext,
+                                result = res,
+                                contentHash = entity.contentHash,
+                                rawBody = text,
+                                rowId = rowId
+                            )
+                        }
                     }
                 }
-            }
 
-            // 1. Direct Image URIs inside EXTRA_MESSAGES (100% isolated to this connected chat!)
-            for (cand in photoUris) {
-                val summary = AutoDocumentIngestor.ingestImageUri(
-                    context = applicationContext,
-                    uri = cand.uri,
-                    groupTitle = groupTitle,
-                    sourceTag = "WA_PHOTO",
-                    timestampMillis = cand.timestampMillis,
-                    hintText = cand.hintText ?: captionHint
-                )
-                if (summary != null && summary.inserted > 0) {
-                    anyInserted = true
-                }
-            }
-
-            // 2. Direct Bitmaps (EXTRA_PICTURE; largeIcon preview ONLY for photo notifications, never PDFs)
-            if (photoBitmaps.isNotEmpty()) {
-                for ((bitmap, ts) in photoBitmaps) {
-                    val summary = AutoDocumentIngestor.ingestBitmap(
+                // 1. Direct Image URIs inside EXTRA_MESSAGES (100% isolated to this connected chat!)
+                for (cand in photoUris) {
+                    val summary = AutoDocumentIngestor.ingestImageUri(
                         context = applicationContext,
-                        bitmap = bitmap,
+                        uri = cand.uri,
                         groupTitle = groupTitle,
                         sourceTag = "WA_PHOTO",
-                        timestampMillis = ts,
-                        hintText = captionHint
+                        timestampMillis = cand.timestampMillis,
+                        hintText = cand.hintText ?: captionHint
                     )
-                    if (summary.inserted > 0) anyInserted = true
+                    if (summary != null && summary.inserted > 0) {
+                        anyInserted = true
+                        ingestedPhotoCount += summary.inserted
+                        recordBellOnce()
+                    }
                 }
-            } else if (photoUris.isEmpty() && sawPhotoHint && !sawDocHint) {
-                val largeIcon = extractLargeIconBitmap(extras)
-                if (largeIcon != null && largeIcon.width >= 220 && largeIcon.height >= 220) {
-                    val summary = AutoDocumentIngestor.ingestBitmap(
+
+                // 2. Direct Bitmaps (EXTRA_PICTURE; skip when full-res URIs already ingested to avoid double OCR)
+                if (photoUris.isEmpty() && photoBitmaps.isNotEmpty()) {
+                    for ((bitmap, ts) in photoBitmaps) {
+                        val summary = AutoDocumentIngestor.ingestBitmap(
+                            context = applicationContext,
+                            bitmap = bitmap,
+                            groupTitle = groupTitle,
+                            sourceTag = "WA_PHOTO",
+                            timestampMillis = ts,
+                            hintText = captionHint
+                        )
+                        if (summary.inserted > 0) {
+                            anyInserted = true
+                            ingestedPhotoCount += summary.inserted
+                            recordBellOnce()
+                        }
+                    }
+                } else if (photoUris.isEmpty() && sawPhotoHint && !sawDocHint) {
+                    val largeIcon = extractLargeIconBitmap(extras)
+                    if (largeIcon != null && largeIcon.width >= 220 && largeIcon.height >= 220) {
+                        val summary = AutoDocumentIngestor.ingestBitmap(
+                            context = applicationContext,
+                            bitmap = largeIcon,
+                            groupTitle = groupTitle,
+                            sourceTag = "WA_PHOTO",
+                            timestampMillis = sbn.postTime,
+                            hintText = captionHint
+                        )
+                        if (summary.inserted > 0) {
+                            anyInserted = true
+                            ingestedPhotoCount += summary.inserted
+                            recordBellOnce()
+                        }
+                    }
+                }
+
+                // 3. Direct PDF URIs inside EXTRA_MESSAGES (100% isolated to this connected chat!)
+                for (cand in pdfCandidates) {
+                    val summary = AutoDocumentIngestor.ingestPdfUri(
                         context = applicationContext,
-                        bitmap = largeIcon,
+                        uri = cand.uri,
                         groupTitle = groupTitle,
-                        sourceTag = "WA_PHOTO",
-                        timestampMillis = sbn.postTime,
-                        hintText = captionHint
+                        sourceTag = "WA_PDF",
+                        timestampMillis = cand.timestampMillis,
+                        hintText = cand.hintText ?: captionHint
                     )
-                    if (summary.inserted > 0) anyInserted = true
+                    if (summary == null || summary.ocrFailed) {
+                        needsPdfRetry = true
+                    } else if (summary.inserted > 0) {
+                        anyInserted = true
+                        anyPdfInserted = true
+                        ingestedPdfCount += summary.inserted
+                        recordBellOnce()
+                    }
                 }
-            }
 
-            // 3. Direct PDF URIs inside EXTRA_MESSAGES (100% isolated to this connected chat!)
-            for (cand in pdfCandidates) {
-                val summary = AutoDocumentIngestor.ingestPdfUri(
-                    context = applicationContext,
-                    uri = cand.uri,
-                    groupTitle = groupTitle,
-                    sourceTag = "WA_PDF",
-                    timestampMillis = cand.timestampMillis,
-                    hintText = cand.hintText ?: captionHint
-                )
-                if (summary == null || summary.ocrFailed) {
-                    needsPdfRetry = true
-                } else if (summary.inserted > 0) {
-                    anyInserted = true
+                if (anyInserted) {
+                    DeskWidgetProvider.requestUpdate(applicationContext)
                 }
-            }
 
-            if (anyInserted) {
-                DeskWidgetProvider.requestUpdate(applicationContext)
-            }
-
-            // 4. NEVER sweep shared WhatsApp Images/Documents folders automatically!
-            // ONLY retry exact PDF filename lookup when the connected chat's own notification
-            // explicitly named a .pdf file that wasn't readable directly from the notification URI.
-            if (expectedPdfNames.isNotEmpty() && ((sawDocHint && !anyInserted) || needsPdfRetry)) {
-                runExactPdfRetry(expectedPdfNames, groupTitle, sbn.postTime)
-            }
+                // 4. NEVER sweep shared WhatsApp Images/Documents folders automatically!
+                // ONLY retry exact PDF filename lookup when the connected chat's own notification
+                // explicitly named a .pdf file that wasn't readable directly from the notification URI.
+                if (expectedPdfNames.isNotEmpty() && ((sawDocHint && !anyPdfInserted) || needsPdfRetry)) {
+                    runExactPdfRetry(expectedPdfNames, groupTitle, sbn.postTime)
+                }
+            }.onFailure { Log.w(TAG, "Notification ingestion failed", it) }
         }
     }
 
@@ -224,6 +292,16 @@ class WhatsAppNotificationListener : NotificationListenerService() {
                 .onFailure { Log.w("TSDDesk", "Exact PDF retry failed: ${it.message}") }
                 .getOrNull() ?: continue
             if (scan.inserted > 0) {
+                runCatching {
+                    NotificationCenter.recordWhatsApp(
+                        context = applicationContext,
+                        group = groupTitle,
+                        messages = emptyList(),
+                        photoCount = 0,
+                        pdfCount = scan.inserted,
+                        postTime = anchorTime
+                    )
+                }.onFailure { Log.w(TAG, "Retry PDF bell recording failed", it) }
                 DeskWidgetProvider.requestUpdate(applicationContext)
                 break
             }

@@ -7,7 +7,8 @@ enum class MainBucket(val title: String) {
     POSITION("Position"),
     MOVEMENT("Movement"),
     SHUNTING("Shunting"),
-    TT_WRP("TT/WRP")
+    TT_WRP("TT/WRP"),
+    OHE_LINES("OHE / Lines")
 }
 
 object SubTypes {
@@ -31,7 +32,23 @@ object SubTypes {
     const val TRIAL_RUN = "TRIAL RUN"
     const val TRUCK_MOVEMENT = "TRUCK (MC/TC)"
     const val TT_WRP = "TT / WRP"
+    const val OHE_CHARGE = "OHE CHARGE"
+    const val OHE_DISCHARGE = "OHE DISCHARGE"
+    const val H2_FILLING = "H2 / FILLING"
+    const val LEARNED_RULE = "LEARNED"
 }
+
+data class LearnedRule(
+    val keyword: String,
+    val bucket: MainBucket,
+    val hits: Int = 0,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+data class SkippedMessage(
+    val text: String,
+    val timestampMillis: Long = System.currentTimeMillis()
+)
 
 enum class DutyShift(val label: String, val rangeLabel: String) {
     ALL("All Shifts", "24h"),
@@ -108,7 +125,15 @@ data class BackupBundle(
     val exportedAt: Long = System.currentTimeMillis(),
     val groupKeywordsRaw: String = "",
     val customRules: List<CustomKeywordRule> = emptyList(),
-    val records: List<BackupRecord> = emptyList()
+    val records: List<BackupRecord> = emptyList(),
+    /**
+     * Raw ignored-noise keywords. Null means the field was absent (legacy backup),
+     * in which case restore must not wipe the device's existing ignored keywords.
+     * Non-null (including empty) means restore explicitly.
+     */
+    val ignoredKeywordsRaw: String? = null,
+    val learnedRules: List<LearnedRule>? = null,
+    val tabKeywordEdits: TabKeywordEdits? = null
 )
 
 data class PdfScanOutput(
